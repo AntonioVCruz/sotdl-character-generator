@@ -117,6 +117,26 @@
             "state": "set-aside-line",
             "strategy": "code-native",
             "source": "features/FEAT-011-upstream-change/ui-design.md#set-aside-line"
+          },
+          {
+            "state": "decide-now-open",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#decide-now-open"
+          },
+          {
+            "state": "open-decision-labels",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#open-decision-labels"
+          },
+          {
+            "state": "gained-so-far",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#gained-so-far"
+          },
+          {
+            "state": "open-notice-languages",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#open-notice-languages"
           }
         ]
       },
@@ -132,7 +152,10 @@
         "app.session.decide('ancestry') → needs-confirmation com snapshot.pending (FEAT-011 technical-design §3.2, §3.3)",
         "app.Snapshot.notice · app.session.dismissNotice() (FEAT-011 technical-design §3.2)",
         "engine.CharacterView.setAside (FEAT-011 technical-design §3.1)",
-        "content.CharacterDocument.log, entrada decision por decision.logged, só para exibir (FEAT-011 technical-design §3.3)"
+        "content.CharacterDocument.log, entrada decision por decision.logged, só para exibir (FEAT-011 technical-design §3.3)",
+        "engine.SlotView: as vagas obrigatórias sem decisão que descendem das tabelas concedidas, para o \"Also open\" do Decide now (FEAT-012 technical-design §3.4)",
+        "engine.OpenDecision of, entity e from: rótulos de Open decisions (FEAT-012 technical-design §3.2)",
+        "engine.Summary.gained.languages com typed: \"Gained so far\" (FEAT-012 technical-design §3.2)"
       ],
       "conformance": {
         "result": "pass",
@@ -145,7 +168,8 @@
           "FEAT-011 (2026-11-17): dependents-blocked (FEAT-007) e dependents-blocked-tables (FEAT-009) saem; a troca com dependentes abre o impact-dialog (SCR-WEB-007), e o Keep mantém a prévia; sem token nem componente novo",
           "Re-verificado em 2026-11-17 contra a ux-foundations e o design.md emendados (E12 e P1, 1158beb) e o technical-design emendado (M1, ec54463): open-notice nos estados globais do construtor; linha \"{n} set aside\" do live-summary sem o link até a FEAT-015; sem token nem componente novo",
           "Emenda de 2026-11-26 (DEF-016, DEF-018; revisão externa de 2026-11-25): na moldura, enquanto save é saving, um beforeunload pede a confirmação do navegador, sem texto próprio nem mudança visual; texto do save-failed passa a \"...if you leave this screen or close the page.\"; sem token nem componente novo",
-          "Emenda de 2026-12-09 (DEF-022): o beforeunload passa da moldura para a casca do app, enquanto houver gravação de sessão (app.pendingSaves > 0), em qualquer tela; com failed, nada muda; limites revistos, com a falha depois de sair do construtor registrada no DEF-024; re-verificado contra o design.md: sem token, componente, estado visual nem texto novo"
+          "Emenda de 2026-12-09 (DEF-022): o beforeunload passa da moldura para a casca do app, enquanto houver gravação de sessão (app.pendingSaves > 0), em qualquer tela; com failed, nada muda; limites revistos, com a falha depois de sair do construtor registrada no DEF-024; re-verificado contra o design.md: sem token, componente, estado visual nem texto novo",
+          "FEAT-012 (2026-12-09): Decide now com \" Also open: {títulos}.\" e o ?slot= da primeira pendência quando as tabelas estão decididas e há pendência abaixo delas (C7: Builder.test.tsx:1226 não muda); rótulos de pendência \"Extra language\" e \"{Idioma} name\" com \"{Step} · {tabela} {faixa}\"; \"Gained so far\" com os idiomas de resultado e os nomes digitados, sem a origem; sem token nem componente novo"
         ],
         "escalations": []
       },
@@ -240,6 +264,21 @@
             "state": "applied-write-roll-all",
             "strategy": "code-native",
             "source": "features/FEAT-010-write-and-roll-all/ui-design.md#applied-write-roll-all"
+          },
+          {
+            "state": "by-language",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#by-language"
+          },
+          {
+            "state": "language-lines",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#language-lines"
+          },
+          {
+            "state": "applied-language",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#applied-language"
           }
         ]
       },
@@ -251,13 +290,16 @@
         "app.PendingChange: kind 'write' com key e impact; kind 'roll-all' com step, keys e impact sem change (FEAT-010 technical-design §3.2)",
         "engine.Impact.change opcional (impact com key nulo, D8); before e after para as colunas do Roll all (FEAT-010 technical-design §3.1, §3.3)",
         "engine.TableResult { mode: 'written', text } e content.Decision written (text) (FEAT-010 technical-design §3.1, §4)",
-        "content.DecisionEntry mode 'written' com result.text, para as linhas vindas do log (FEAT-010 technical-design §4)"
+        "content.DecisionEntry mode 'written' com result.text, para as linhas vindas do log (FEAT-010 technical-design §4)",
+        "engine.Impact.change numa choose-entity of 'language'; ImpactItem.slot das vagas de idioma e name (FEAT-012 technical-design §3.2)",
+        "content.DecisionEntry slotKind 'name' (subject, result.text) e a choose-entity de idioma com origin de tabela, para as linhas vindas do log (FEAT-012 technical-design §3.3, §4)"
       ],
       "conformance": {
         "result": "pass",
         "corrections": [
           "FEAT-010 (2026-11-24): variantes write e roll-all e a linha de uma decisão escrita; Current × New mantidas no roll-all (FR-CHG-003), uma linha por tabela; Keep e Apply no padrão \"Keep current …\" / \"Apply …\", com o precedente da vaga aberta da FEAT-011; sem token nem componente novo",
-          "FEAT-010 (2026-11-25): P1 resolvida pelo usuário (alternativa A): depois do Apply do roll-all, o foco vai para a frase do motivo da linha do Roll all (appliedTarget); re-verificada depois da emenda D-ERR do design.md (2312de8), sem mudança no diálogo"
+          "FEAT-010 (2026-11-25): P1 resolvida pelo usuário (alternativa A): depois do Apply do roll-all, o foco vai para a frase do motivo da linha do Roll all (appliedTarget); re-verificada depois da emenda D-ERR do design.md (2312de8), sem mudança no diálogo",
+          "FEAT-012 (2026-12-09): variante da troca de idioma (\"Change your extra language from … to …?\", \"Keep current language\" / \"Apply new language\"); linha da vaga de idioma (\"Extra language: Elvish\") e do nome (forma da written-line, sem modo), com \"depends on Extra language\"; foco do Apply e do Keep pelo opener, com o appliedTarget nulo na choose-entity de idioma; sem token nem componente novo"
         ],
         "escalations": []
       },
@@ -289,7 +331,6 @@
         ],
         "gaps": [
           "waiting (FEAT-024)",
-          "with-subdecision de resultado (FEAT-012)",
           "written com o checkbox \"This result has a rules effect\" (FR-DEC-022, FEAT-019)"
         ],
         "supplements": [
@@ -367,6 +408,56 @@
             "state": "roll-all-applied",
             "strategy": "code-native",
             "source": "features/FEAT-010-write-and-roll-all/ui-design.md#roll-all-applied"
+          },
+          {
+            "state": "grant-chips",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#grant-chips"
+          },
+          {
+            "state": "language-open",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#language-open"
+          },
+          {
+            "state": "language-decided",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#language-decided"
+          },
+          {
+            "state": "language-switch",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#language-switch"
+          },
+          {
+            "state": "name-open",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#name-open"
+          },
+          {
+            "state": "name-refused",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#name-refused"
+          },
+          {
+            "state": "name-decided",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#name-decided"
+          },
+          {
+            "state": "name-again",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#name-again"
+          },
+          {
+            "state": "name-undone",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#name-undone"
+          },
+          {
+            "state": "roll-all-grant",
+            "strategy": "code-native",
+            "source": "features/FEAT-012-professions-and-languages/ui-design.md#roll-all-grant"
           }
         ]
       },
@@ -386,7 +477,14 @@
         "app.session.write(key, text) → DecideResult com empty-text (FEAT-010 technical-design §3.2)",
         "app.session.rollAll(stepId) → DecideResult com nothing-to-roll e needs-confirmation (FEAT-010 technical-design §3.2)",
         "engine.rollAllKeys(view, stepId): presença e quantidade do Roll all undecided (FEAT-010 technical-design §3.1, D9)",
-        "engine.TableView.modes com 'write' no regime roll-or-choose; TableResult { mode: 'written', text } (FEAT-010 technical-design §3.1)"
+        "engine.TableView.modes com 'write' no regime roll-or-choose; TableResult { mode: 'written', text } (FEAT-010 technical-design §3.1)",
+        "engine.EntryView.grants: EntryGrantView language (slot) e profession (table, entry, name), para os chips (FEAT-012 technical-design §3.2, §3.4)",
+        "engine.SlotView choose-entity of 'language' filha da entrada (parentKey = a vaga table): options com owned e typed, from (FEAT-012 technical-design §3.2)",
+        "engine.SlotView name: entity, from, value (FEAT-012 technical-design §3.2, D7)",
+        "app.session.decide(key, languageId) na vaga de idioma; needs-confirmation com o nome decidido (FEAT-012 technical-design §3.3)",
+        "app.session.write(key, text) na vaga name → DecideResult com empty-text e invalid-value (FEAT-012 technical-design §3.3)",
+        "app.session.clear(key) na vaga name: undone (cleared), a vaga volta a aberta (FEAT-012 technical-design §3.3)",
+        "engine.rollAllKeys sem a vaga de idioma (FEAT-012 technical-design §3.2)"
       ],
       "conformance": {
         "result": "pass",
@@ -395,12 +493,69 @@
           "FEAT-011 (2026-11-17): decided-locked e dependents-blocked saem; tabela decidida com Reroll (button-secondary, já no design.md §4) e troca de modo; sem token nem componente novo",
           "FEAT-010 (2026-11-24): segmento Write e estado escrito (textarea do design.md §4, sem o checkbox da FEAT-019), eyebrow \"Roll, choose or write your own\", Roll all undecided como button-secondary, desabilitado com o motivo (P31); sem token nem componente novo",
           "FEAT-010 (2026-11-25): P1 resolvida pelo usuário (alternativa A): foco depois do Roll all undecided aplicado na frase do motivo do roll-all-none (tabindex -1); re-verificada depois da emenda D-ERR do design.md (2312de8): o erro do Write (write-refused) anunciado pela região aria-live da regra",
-          "FEAT-009 (2026-11-25), emenda D-ERR do design.md (2312de8): o erro do Enter result (entering e effect-open) passa a ser anunciado por região aria-live; o código ainda não a tem (DEF-013)"
+          "FEAT-009 (2026-11-25), emenda D-ERR do design.md (2312de8): o erro do Enter result (entering e effect-open) passa a ser anunciado por região aria-live; o código ainda não a tem (DEF-013)",
+          "FEAT-012 (2026-12-09): subdecisão de idioma (subdecision) abaixo da coluna de resultado, na largura do cartão, com range-grid de entidade (nome e selo, sem faixa, porque a vaga não é tabela) e \"already yours\" desabilitado com o motivo por aria-describedby (P31, C9); os idiomas de nome digitado nunca desabilitados (D3); campo do nome (text-input) com o limite de 100 no campo e as recusas pela região viva (D-ERR); chips de concessão no effect-chip; a frase \"Still open in this step: …\" no anúncio do Roll all; sem token nem componente novo"
         ],
         "escalations": []
       },
       "status": "designed",
       "designed_at": "2026-11-16"
+    },
+    "SCR-WEB-010": {
+      "name": "Builder · 4 Professions & languages",
+      "surface": "WEB",
+      "feature": "FEAT-012",
+      "strategy": "code-native",
+      "source": {
+        "tool": null,
+        "locator": "features/FEAT-012-professions-and-languages/ui-design.md#scr-web-010--professions--languages-step"
+      },
+      "states": {
+        "covered": [
+          "default",
+          "language-pending",
+          "professions",
+          "empty",
+          "human",
+          "save-failed",
+          "loading",
+          "error"
+        ],
+        "gaps": [
+          "vagas de profissão: vaga vazia, rolada sem nome, nomeada, renomeada com aval do mestre, trocada por idioma (FR-STEP-016, 017, 019; FR-DEC-006; FEAT-032)",
+          "language-or-profession do Human resolvido na etapa (FR-STEP-018, FEAT-016); até lá, a pendência com o texto provisório da FEAT-007"
+        ],
+        "supplements": [
+          {
+            "state": "builder-frame",
+            "strategy": "code-native",
+            "source": "features/FEAT-007-ancestry-step-map-live-summary/ui-design.md#builder-frame"
+          },
+          {
+            "state": "builder-frame-focus",
+            "strategy": "code-native",
+            "source": "features/FEAT-001-home/ui-design.md#builder-frame-focus"
+          }
+        ]
+      },
+      "contract_bindings": [
+        "engine.StepView.fields: o corpo da etapa, professions e languages (FEAT-012 technical-design §3.2, D12)",
+        "engine.Summary.gained.languages: GainedLanguage (name, typed, abilities, origins com GainOrigin) (FEAT-012 technical-design §3.2)",
+        "engine.Summary.gained.professions: table, entry, name, origin (FEAT-012 technical-design §3.2)",
+        "engine.OpenDecision com of 'language' ou kind 'name', stepId de outra etapa, from e entity: a linha pendente e o contador do cabeçalho (FEAT-012 technical-design §3.2, §3.4)",
+        "ui routes #/characters/:id/:step?slot= e slotElementId (FEAT-007 technical-design §3.4)",
+        "engine.SlotView language-or-profession do Human na lista de pendências da etapa (FEAT-007 technical-design §3.4)",
+        "app.session.getSnapshot · app.session.retrySave (FEAT-007 technical-design §3.2)"
+      ],
+      "conformance": {
+        "result": "pass",
+        "corrections": [
+          "FEAT-012 (2026-12-09): step-header com pergunta e linha de regra próprias, sem regime (a etapa não tem regime no pacote) e com a pílula pendente \"{n} language still open in {Step}\"; duas listas em sheet-field (sem o \"+\" do Edit sheet), com a origem em caption muted; linha pendente em caixa tracejada com link para o ?slot=; profissões com o texto provisório no lugar das vagas (FEAT-032); a linha da SCR-WEB-010 na ux-foundations descreve a tela inteira, e o que falta está nos gaps; sem token nem componente novo"
+        ],
+        "escalations": []
+      },
+      "status": "designed",
+      "designed_at": "2026-12-09"
     },
     "SCR-WEB-016": {
       "name": "Builder · layout de celular",
