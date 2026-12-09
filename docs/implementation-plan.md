@@ -1,12 +1,13 @@
 # Plano de implementação: Gerador de personagens SotDL
 
-> Status: Aprovado · Última atualização: 2026-11-24
+> Status: Aprovado · Última atualização: 2026-12-09
 > Entradas: `docs/srs.md` v1.3 · `docs/use-cases.md` · `docs/architecture.md` (ADR-001 a 010) · `docs/ux-foundations.md` (com `docs/design.md`). Todas presentes.
 > Emenda de 2026-11-16: emenda 4 da FEAT-009 (technical-design §2 e §8) e D40 (suspender e restaurar em vez de desfazer). Fatias alteradas: FEAT-002, 009, 010, 011, 012, 013, 016, 019, 020, 024, 029, 030. Ordem de construção sem mudança.
 > Emenda de 2026-11-17: pendências do aceite da FEAT-009 (`8b72dbc`), sem escopo novo. Fatias alteradas: FEAT-005, 016, 024. Ordem de construção, FRs e telas sem mudança.
 > Emenda de 2026-11-17 (emenda 2 do technical-design da FEAT-011, §8): FR-CHG-014 passa da FEAT-011 para a FEAT-019, por depender da camada de ajustes; blocos e telas da FEAT-011 completados. Fatias alteradas: FEAT-011, 019. Ordem de construção sem mudança.
 > Emenda de 2026-11-24: achado 2 do aceite da FEAT-011 (`368c33f`) e pendências do technical-design da FEAT-011 (§8). As partes da FR-DEC-016, FR-DEC-018 e FR-CHG-019 que ficaram fora da FEAT-011 (§6 do design) ganham dono; pendências para o design da FEAT-004 e da FEAT-019. Fatias alteradas: FEAT-002, 004, 010, 011, 012, 019. Ordem de construção e telas sem mudança.
 > Emenda de 2026-11-24 (technical-design da FEAT-010, §8, emenda 1; D11 e SRS v1.3): a FEAT-010 fica com o Write e o "Roll all undecided"; a FR-DEC-014 (Should desde a v1.3) e o filtro das tabelas aguardando da FR-DEC-023 vão para a FEAT-024; a FR-DEC-010, a FR-STEP-015 e a FR-CONT-008 (parcial: concessões) vão para a FEAT-012, com duas pendências do design da FEAT-010. Fatias alteradas: FEAT-010, 012, 024. Ordem de construção sem mudança; posição 6 renomeada.
+> Emenda de 2026-12-09 (technical-design da FEAT-012, §8, emenda 1, com a emenda do design de 2026-12-09; D1, D2 e D4 do design): a FEAT-012 passa a "Idiomas e concessões por resultado", com os idiomas do core (os dois de nome digitado, Secret Language e Dead Languages), a concessão por resultado e a subdecisão de entrada; as vagas de profissão, a rolagem encadeada e as ligações entre tabelas vão para a FEAT-032 "Vagas de profissão", nova. As duas pendências da FEAT-010 saem da linha da FEAT-012, respondidas no design dela. Fatias alteradas: FEAT-012, 032. Ordem de construção: FEAT-032 na posição 8; as seguintes descem uma.
 
 ## 1. Visão geral
 
@@ -54,12 +55,13 @@ O caminho mínimo de ponta a ponta, publicado.
 | FEAT-009 | Decidir uma tabela: Roll, Choose, Enter result (tabelas de história do Dwarf, Hated Creature). Adianta no motor a validade de uma decisão de tabela na leitura (AC-17 do design); aviso, log e impacto ficam com a FEAT-011. | FR-DEC-001, 002, 004, 005, 007, 008, 012, 019, 020, 024; FR-DEC-016 (parcial: primeira rolagem); FR-STEP-012 (parcial: Roll e Choose), 013, 014; FR-CALC-010, 011; FR-CALC-005 (parcial); FR-CONT-008 (parcial: sem concessões nem ligações); FR-LOG-001, 002, 004, 010 | UC-005, UC-006 | SCR-WEB-009, SCR-WEB-003 ("Decide now" do Dwarf) | `dice`, `engine.evaluate`, `app`, `content`, `ui`, `packs/` | Tabelas, tipos de criatura, decisões, log |
 | FEAT-010 | Write e "Roll all undecided" | FR-DEC-003, 021; FR-DEC-023 (parcial: sem tabelas aguardando); FR-DEC-016 (parcial: Roll all undecided); FR-DEC-018 (parcial: Write); FR-STEP-012 (parcial: Write); FR-LOG-003 | UC-005, UC-006 | SCR-WEB-009 | `engine.evaluate`, `engine.impact`, `content`, `app`, `ui`, `e2e/` | Decisões |
 | FEAT-011 | Mudança a montante: diálogo de impacto que suspende e restaura (D40), rerrolagem, troca de modo, troca de ancestralidade, versão nova do pacote; entradas de log de desfeito, de suspensão e de restauração | FR-CHG-001 a 006, 008 a 012, 018 (parcial: sem ajuste ligado), 019 (parcial: sem exportação); FR-DEC-015, 017; FR-DEC-018 (parcial: sem Write); FR-DEC-016 (parcial: Reroll e troca de modo); FR-STEP-005; FR-LOG-007; FR-CONT-015, 016 | UC-010 | SCR-WEB-007, SCR-WEB-003, SCR-WEB-009 | `engine.impact`, `app`, `content`, `ui`, `e2e/` | Decisões, decisões guardadas (`earlier`, marca `setAside`), log |
-| FEAT-012 | Profissões e idiomas, com nome digitado (D36) e troca por idioma. Inclui os efeitos das entradas 12 e 13 do Background do Dwarf (profissão e idioma concedidos). O mecanismo de concessão por resultado e a subdecisão de entrada nascem nesta fatia. Pendências do design da FEAT-010 (§8): (i) decidir se o "Roll all undecided" rola, no mesmo comando, as vagas `table` filhas que uma tabela rolada abrir por concessão de entrada; (ii) com a primeira filha real de uma entrada (o idioma da Background 13), o E2E de um Choose → Choose com dependente, com o foco depois do Apply (FEAT-011: technical-design §8, nota 1). | FR-STEP-015, 016, 017, 019, 020, 021; FR-DEC-006, 009, 010, 013; FR-DEC-016 (parcial: rolagem encadeada); FR-CONT-008 (parcial: concessões e ligações entre tabelas) | UC-007 | SCR-WEB-010 | `dice` (encadeada), `engine.evaluate` | Tabelas de profissão, idiomas |
+| FEAT-012 | Idiomas e concessões por resultado: idiomas do core com os dois de nome digitado (Secret Language e Dead Languages), a concessão por resultado e a subdecisão de entrada, a Background 12 e 13 do Dwarf (profissão e idioma concedidos), a lista de idiomas e de profissões da Professions & languages. | FR-STEP-015, 020, 021; FR-DEC-010; FR-DEC-009 (parcial: idiomas de nome digitado); FR-DEC-013 (parcial: idiomas); FR-CONT-008 (parcial: concessões de entrada) | UC-005, UC-006, UC-007 | SCR-WEB-009, SCR-WEB-010 | `content`, `engine.evaluate`, `app`, `ui`, `packs/`, `e2e/` | Idiomas, Common Professions (faixas e Artisan), Background 12 e 13 |
 | FEAT-013 | Riqueza e equipamento. Inclui os efeitos das entradas 14 e 20 do Background do Dwarf (item e dinheiro). | FR-STEP-022, 023, 024; FR-CALC-012 | UC-008 | SCR-WEB-011 | `engine.evaluate` | Estilo de vida, pacotes de equipamento |
 | FEAT-014 | Coisa interessante | FR-STEP-026, 027 | UC-009 | SCR-WEB-008 | `dice`, `engine.evaluate` | Tabelas de coisa interessante |
 | FEAT-015 | Roleplaying e Review | FR-STEP-029, 030, 031; FR-FLOW-015, 016, 017; FR-CHAR-012; FR-LOG-008 | UC-011 | SCR-WEB-017, SCR-WEB-018 | `app`, `ui` | `text`, decisões abertas |
 | FEAT-016 | Human do core completo: +1 em atributo, idioma ou profissão aleatória, tabelas de história do Human (impressas 12 e 13). O design põe no §7 o escopo do `getByText('Decided.')` do `e2e/ancestry.spec.ts` (perto da linha 193): o teste roda com Human escolhido, e quando o Human ganhar vagas `table` a linha "{d} of {n} decided." do Decide now passa a casar com esse localizador (C1, C7). | FR-STEP-008, 018; FR-CONT-003 (parcial) | UC-003, UC-004, UC-005, UC-007 | SCR-WEB-005, SCR-WEB-009, SCR-WEB-010 | `packs/`, `engine.evaluate` | Pacote do core |
 | FEAT-017 | Clockwork: Defense própria, Purpose e Form | FR-STEP-004; FR-CALC-004; FR-CONT-003 (parcial) | UC-003, UC-005 | SCR-WEB-003, SCR-WEB-005 | `packs/`, `engine.evaluate` | Pacote do core |
+| FEAT-032 | Vagas de profissão: as duas vagas com Roll d6 + d20, Choose e "Trade for a language", sem Write (SCR-WEB-010); o nome digitado pelo modelo da D7 do design da FEAT-012 e o renomear com aval do mestre (FR-STEP-019, p.24, Altering Professions), inclusive o ofício da Artisan da Background 12; as tabelas Profession Types, Academic, Criminal, Martial, Religious e Wilderness (p.23–25) e a ligação da Common ao tipo 2; as subdecisões de leitura e escrita do Academic e das Religious 1–2, 3–4, 9–10, 11–12, e a da Artist como opcional (D4 da FEAT-012); o "already yours" das profissões e da troca, com os idiomas de nome digitado pelo nome (D3 da FEAT-012); a implementação da cascata do "Roll all undecided" (D2 da FEAT-012), com a guarda de tempo dela. O design decide: o modelo da encadeada (vaga mãe e filha pelo `childKey`, ou outro), como o pacote marca a tabela de nomes (E10 do ui-design da FEAT-009), a diferença entre digitar e renomear, e se a etapa tem o "Roll all undecided". | FR-STEP-016, 017, 019; FR-DEC-006; FR-DEC-009 (parcial: profissões); FR-DEC-013 (parcial: profissões e troca); FR-DEC-016 (parcial: rolagem encadeada); FR-CONT-008 (parcial: ligações entre tabelas) | UC-005, UC-007 | SCR-WEB-010 | `dice` (encadeada), `content`, `engine.evaluate`, `app`, `ui`, `packs/`, `e2e/` | Tabelas de profissão |
 
 ### E4. Ficha, ajuste e log (`ui`, `engine.evaluate`, `app`)
 
@@ -102,25 +104,26 @@ O caminho mínimo de ponta a ponta, publicado.
 | 4 | FEAT-009 Decidir uma tabela | Cria os primeiros dependentes reais. |
 | 5 | FEAT-011 Mudança a montante | Risco da ADR-004 puxado para cedo, assim que existem dependentes. |
 | 6 | FEAT-010 Write e Roll all undecided | Completa os modos de decisão antes das etapas que os reusam. |
-| 7 | FEAT-012 Profissões e idiomas | Rolagem encadeada e nomes digitados (D36). |
-| 8 | FEAT-013 Riqueza e equipamento | |
-| 9 | FEAT-014 Coisa interessante | |
-| 10 | FEAT-015 Roleplaying e Review | Fecha as 8 etapas. |
-| 11 | FEAT-018 Ficha final | |
-| 12 | FEAT-019 Ajuste manual | Depende da ficha. |
-| 13 | FEAT-020 Log | |
-| 14 | FEAT-021 Impressão | Valida a NFR-COMP-003 com um personagem completo. |
-| 15 | FEAT-022 About e erros | Fecha o marco 1. |
+| 7 | FEAT-012 Idiomas e concessões por resultado | Cria a concessão por resultado e a subdecisão de entrada, que a FEAT-032, o Human (FEAT-016) e o Clockwork (FEAT-017) reusam; nomes digitados dos idiomas (D36). |
+| 8 | FEAT-032 Vagas de profissão | Rolagem encadeada e nomes digitados (D36). |
+| 9 | FEAT-013 Riqueza e equipamento | |
+| 10 | FEAT-014 Coisa interessante | |
+| 11 | FEAT-015 Roleplaying e Review | Fecha as 8 etapas. |
+| 12 | FEAT-018 Ficha final | |
+| 13 | FEAT-019 Ajuste manual | Depende da ficha. |
+| 14 | FEAT-020 Log | |
+| 15 | FEAT-021 Impressão | Valida a NFR-COMP-003 com um personagem completo. |
+| 16 | FEAT-022 About e erros | Fecha o marco 1. |
 | **Marco 2: ampliação de conteúdo (fecha o MVP)** | | |
-| 16 | FEAT-002 Exportar e importar | Primeiro do marco 2 pelo risco do Safari (ADR-002). |
-| 17 | FEAT-003 Validação do pacote | Pré-requisito para mais de um livro. |
-| 18 | FEAT-004 Configurar fontes | Depende de vários livros e do impacto (FEAT-011). |
-| 19 | FEAT-016 Human do core completo | |
-| 20 | FEAT-017 Clockwork | Fórmula que substitui a padrão (P11a). |
-| 21 | FEAT-005 Human revisado | Valida o padrão 2 sem código novo no motor (NFR-MAINT-001). |
-| 22 | FEAT-006 Halfling | Valida o padrão 1 só com dados; fecha o MVP. |
+| 17 | FEAT-002 Exportar e importar | Primeiro do marco 2 pelo risco do Safari (ADR-002). |
+| 18 | FEAT-003 Validação do pacote | Pré-requisito para mais de um livro. |
+| 19 | FEAT-004 Configurar fontes | Depende de vários livros e do impacto (FEAT-011). |
+| 20 | FEAT-016 Human do core completo | |
+| 21 | FEAT-017 Clockwork | Fórmula que substitui a padrão (P11a). |
+| 22 | FEAT-005 Human revisado | Valida o padrão 2 sem código novo no motor (NFR-MAINT-001). |
+| 23 | FEAT-006 Halfling | Valida o padrão 1 só com dados; fecha o MVP. |
 | **Depois do MVP (Should, na ordem do SRS)** | | |
-| 23–31 | FEAT-023 a FEAT-031 | Ordem viva; reavaliar ao fim do marco 2. |
+| 24–32 | FEAT-023 a FEAT-031 | Ordem viva; reavaliar ao fim do marco 2. |
 
 ```mermaid
 graph LR
@@ -131,7 +134,8 @@ graph LR
     f9["FEAT-009 Decidir tabela"]
     f11["FEAT-011 Impacto"]
     f10["FEAT-010 Write e Roll all"]
-    f12["FEAT-012 Profissões"]
+    f12["FEAT-012 Idiomas e concessões"]
+    f32["FEAT-032 Vagas de profissão"]
     f13["FEAT-013 Riqueza"]
     f14["FEAT-014 Coisa interessante"]
     f15["FEAT-015 Roleplaying e Review"]
@@ -156,6 +160,7 @@ graph LR
     f9 --> f11
     f9 --> f10
     f10 --> f12
+    f12 --> f32
     f9 --> f13
     f9 --> f14
     f7 --> f15
@@ -242,7 +247,7 @@ Montadas junto com o esqueleto e mantidas por todas as fatias.
 - **Autoria do pacote:** cada fatia de etapa inclui escrever e conferir no PDF os dados que usa. É o trabalho mais longo; as páginas do SRS são aproximadas.
 - **Safari antes do FEAT-002:** até o marco 2, um personagem pode sumir no Safari. Aceitável enquanto o site não é divulgado; o aviso da FR-CHAR-016 existe desde o FEAT-001.
 - **"Complete" antes das etapas:** até a FEAT-015, a Home mostra "Complete" para um personagem sem decisões obrigatórias abertas, mesmo com etapas ainda sem vagas (FEAT-001 D2). Aceitável enquanto o site não é divulgado.
-- **Nomes digitados (D36)** e **impressão em 2 páginas**: validados no FEAT-012 e no FEAT-021; se falharem, viram ajuste de UX, não de arquitetura.
+- **Nomes digitados (D36)** e **impressão em 2 páginas**: validados no FEAT-012 e FEAT-032 e no FEAT-021; se falharem, viram ajuste de UX, não de arquitetura.
 - **Ordem viva:** o marco 2 e os Should serão reordenados com o que se aprender no marco 1.
 - **Cobertura:** todo Must está numa fatia ou nas fundações; toda tela do inventário é tocada por alguma fatia. Nenhuma lacuna aberta.
 - **Fora do plano (Could):** FR-CHAR-020, 021, 022; FR-SRC-026; FR-STEP-025; FR-CALC-014; FR-CHG-017; FR-LOG-017; FR-SHEET-016, 017, 018, 019; FR-HELP-006. Entram por emenda do plano quando forem priorizados.
