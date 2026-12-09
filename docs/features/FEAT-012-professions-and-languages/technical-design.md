@@ -164,7 +164,7 @@ DecisionEntry.slotKind += 'name'
 
 | Item | Dados | Página impressa | Conferido |
 | :-- | :-- | :-- | :-- |
-| `language:dark-speech`, `language:elvish`, `language:high-archaic`, `language:trollish` | "Dark Speech", "Elvish", "High Archaic", "Trollish", na ordem da p.10, entre os dois que já existem | 10 | sim |
+| `language:dark-speech`, `language:elvish`, `language:high-archaic`, `language:trollish` | "Dark Speech", "Elvish", "High Archaic", "Trollish", na ordem da p.10 (§2): o Dark Speech entre o Common Tongue e o Dwarfish; o Elvish, o High Archaic e o Trollish depois do Dwarfish | 10 | sim, a ordem de novo em 2026-12-09 |
 | `language:secret-language` | "Secret Language", `typed: true`, depois do Trollish | 10 | sim |
 | `language:dead-languages` | "Dead Languages" (o nome como o core imprime, no plural; id pela convenção do pacote, `language:` e o nome em minúsculas com hífen), `typed: true`, depois do Secret Language | 10 | sim, 2026-12-09 |
 | `table:common-professions` | "Common Professions", d20, `regime: 'choice'` (p.23: escolher ou rolar; princípios §1.2, item 3); 1 a 20; só a 3 com `name: 'Artisan'` | 24 | sim |
@@ -324,3 +324,4 @@ Também conferidos:
   - (c) **`toOpenDecision`** (`evaluate.ts:143`): `from` e `entity` passam a ser campos da `SlotView` da vaga de idioma e da vaga do nome, copiados pelo `toOpenDecision` (§3.2, "Rótulo e origem das pendências", com a alternativa rejeitada). O `toOpenDecision` e os seus chamadores entram na lista de leitores da T3. Sem mudança no modelo conceitual.
   - (d) **"Decide now" da Ancestry** (FEAT-009): com a vaga de idioma aberta, o bloco diz "6 of 6 decided." com a Story aberta. Entra nas pendências do ui-design (§3.4), sem decidir a tela aqui; nenhum teste lê esse texto com a vaga aberta (C7).
   - (e) **FR-STEP-020 inteira**: a linha do §6 sai de "Parciais" e vira nota, pelo precedente da FR-STEP-012 (aceite da FEAT-010).
+- **Emenda de 2026-12-09, depois da revisão do usuário, antes da T1** (ordem dos idiomas): a linha dos quatro idiomas no §4 dizia "entre os dois que já existem", o que só vale para o Dark Speech. Passa à ordem do §2 e do AC-1, conferida de novo no PDF do core (p.10 impressa, PDF p.11): Common Tongue, Dark Speech, Dwarfish, Elvish, High Archaic, Trollish, Secret Language, Dead Languages. No tasks.md, a mesma frase da T2. Nenhum contrato, AC nem decisão muda.
