@@ -8,6 +8,7 @@
 > Re-verificação: Accepted · 2026-11-14 · DEF-006 (ver a seção no fim)
 > Re-verificação: Accepted · 2026-11-15 · DEF-011 e DEF-012 (ver a seção no fim)
 > Re-verificação: Accepted · 2026-12-08 · DEF-016 e DEF-018, com o DEF-022 aberto (ver a seção no fim)
+> Re-verificação: Accepted · 2026-12-09 · DEF-022 (ver a seção no fim)
 
 ## Veredito
 
@@ -336,5 +337,114 @@ O código segue isso: um efeito sobre `snapshot.save` no `BuilderReady` (`Builde
 
 **Achados.** Rework: nenhum. Defeito de design nos DEF-016 e DEF-018: nenhum. Novo, em `docs/defects.md`:
 1. **DEF-022** (NFR-REL-001, FR-CHAR-009), variante do DEF-016. Com a gravação pendente, sair do construtor pelo app e fechar a aba na Home não pede confirmação, e a decisão se perde: 5 de 5 projetos, também com o código anterior. O ouvinte é um efeito da moldura e sai com ela. O limite do ui-design ("a sessão segue gravando enquanto o app está aberto, e só a falha perde a escolha") não cobre a aba fechada depois de sair. O DEF-016 como registrado (fechar com o construtor na tela) está corrigido. **Para:** a rota de manutenção do `sdlc-orchestrator`, começando pela emenda do ui-design da FEAT-007.
+
+**RTM.** Sem mudança.
+
+## Re-verificação de 2026-12-09: DEF-022
+
+> Veredito: Accepted · Estado auditado: `6530632` (código de `7745220`) · Padrão: technical-design.md §6, sem mudança; emendas de `4c235b7` (§3.2 "Gravações pendentes do `app`", §3.4, D12 com o contrato alterado, §8) e `0d6059c` (ui-design, Builder frame, "Saída com gravação pendente"; manifesto)
+
+**Veredito.** Aceita de novo. A correção (`docs/defects.md`) atende as emendas:
+- enquanto houver gravação de sessão, fechar ou recarregar a página pede a confirmação do navegador, em qualquer tela, inclusive depois de sair do construtor pelo app;
+- quando a última gravação termina, com sucesso ou com falha, o pedido sai;
+- com o construtor na tela, o aviso do DEF-016 continua.
+
+Cada teste vermelho falha sem a correção e passa com ela, 3 de 3. Todas as suítes passaram nesta execução, sem retry. Nenhum achado novo.
+
+**Padrão.** Os 13 critérios da §6 não mudam. A manutenção toca a NFR-REL-001, com a FR-CHAR-009 e a FR-CHAR-010 (AC-12). As emendas definem:
+- `app.pendingSaves`, um store só de leitura, que conta toda gravação que passa pelo `persist`, desde a entrada na fila até o fim do `repository.save`, antes do snapshot;
+- a casca (`App.tsx`) registra o `beforeunload` enquanto o valor observado é maior que 0, e a moldura não tem mais ouvinte;
+- ficam fora a criação de personagem e a falha depois de sair do construtor (DEF-024, fora deste objeto).
+
+O código segue isso: `createSaveCounter`, o `saveTracker` no `persist` (`session.ts:358`, `:366`), `pendingSaves` no `createApp` (`index.ts:50`) e `useAskBeforeLeavingWhileSaving` (`App.tsx:17`).
+
+**Mudanças de teste auditadas** (`32fac3d..6530632`, desta feature):
+- `src/ui/App.test.tsx`: 192 linhas acrescentadas;
+- `src/ui/screens/Builder.test.tsx`: 36 removidas;
+- `e2e/leave-while-saving.spec.ts`: 65 acrescentadas, 1 mudada (o `import` ganha o tipo `TestInfo`).
+
+Nenhum skip, `.only`, retry, timeout aumentado nem mudança de configuração (`playwright.config.ts`, `vite.config.ts` e `package.json` fora do diff). Entre o teste (`6132f73`) e a correção (`7745220`), os casos do DEF-022 não mudam: o `setup` passa a registrar as sessões criadas, e entram os dois casos movidos.
+
+| Mudança | Commit | Classe | Auditoria |
+| :-- | :-- | :-- | :-- |
+| `App.test.tsx`, DEF-022, saída pela marca e pelo rodapé (About) com `holdSave` | `6132f73` | teste novo, montagem determinística, `createApp` real sobre repositório em memória | Fiel: com a escolha feita e a gravação retida, depois de sair (construtor desmontado), o `beforeunload` é cancelado; depois da gravação e de a casca receber o fim, não é. Prova o ouvinte no jsdom, não o diálogo, que o E2E prova. |
+| `App.test.tsx`, DEF-022, falha depois de sair | `6132f73` | teste novo, guarda | Fiel a "com `failed`, nada muda". Passa sem a correção, como devia. |
+| `App.test.tsx`, DEF-016, gravação retida e `failSave` | `7745220` | movidos pelo §7 emendado (D12, C7) | Asserções iguais às de `Builder.test.tsx:221` e `:240`, uma a uma (abaixo). Nenhuma afrouxou. |
+| `leave-while-saving.spec.ts`, DEF-022, Home e About com a transação retida | `6132f73` | teste novo, montagem determinística (C15) | Fiel: o diálogo é `beforeunload`, a página fica, a gravação termina ao liberar (revisão 2, uma entrada no log, Dwarf) e o Dwarf está lá ao reabrir. Saída pela marca ou pelo rodapé no desktop, e por "Back to My characters" ou pelo menu "···" no celular. |
+| `leave-while-saving.spec.ts`, DEF-022, gravação concluída antes de sair | `6132f73` | teste novo, guarda | Fiel. A espera é a do controle do DEF-016 (seção de 2026-12-08). |
+
+**Asserções movidas do DEF-016 (C7).** As duas saem do `Builder.test.tsx` e entram no `App.test.tsx`, que renderiza o `App` na rota do construtor.
+- Gravação retida:
+  - antes do "Choose", `leave()` é `false`;
+  - com a escolha, o rádio "Troll, your choice" está na tela, `saved` é `[]` e `leave()` é `true`;
+  - ao liberar, `saved` tem 1, o snapshot da sessão é `saved` e `leave()` é `false`.
+- `failSave`: o `alert` aparece, o snapshot é `failed` e `leave()` é `false`.
+
+Só muda de onde vem a sessão: `session.getSnapshot()` passa a `session()`, a sessão que o `createApp` real criou. O e2e do DEF-016 não muda.
+
+**Vermelhos conferidos** (produção trocada só no disco pelos quatro arquivos de `32fac3d`, restaurada com `git checkout` depois de cada rodada; cada linha, 3 vezes):
+
+| Teste | Comando | Sem a correção | Com a correção (`HEAD`) |
+| :-- | :-- | :-- | :-- |
+| DEF-022, unidade | `npx vitest run src/ui/App.test.tsx` | 3/3: 2 failed, 3 passed. Os dois casos retidos falham em l.171 ("expected false to be true": depois de sair, o `beforeunload` não é cancelado). Passam os dois do DEF-016, pelo ouvinte antigo da moldura, e o da falha, que é guarda. | 3/3: 5 passed |
+| DEF-022, E2E | `npx playwright test e2e/leave-while-saving.spec.ts --retries=0 --workers=1`, build do `webServer` | 3/3: 10 failed, 15 passed. Os dois casos retidos do DEF-022 falham nos 5 projetos (`Expected: "beforeunload"`, `Received: "closed"`). Passam o controle novo e os casos do DEF-016. | 3/3: 25 passed |
+
+**Execução independente** (do zero, porta 4173 livre antes; Windows 11, Node 22.15.0, Playwright 1.65.0):
+- `npm ci`, `typecheck`, `lint`, `packs:check` ("2 file(s) valid; no ids or slot keys removed since HEAD") e `build`: verdes;
+- `npm test`, 3 vezes: 408 testes em 22 arquivos, 3/3 verdes;
+- `npx playwright test --retries=0 --workers=1` (1 worker): 229 passaram, 51 pulados, 0 falhas e 0 instáveis, em 10,2 min. Por projeto (passados e pulados): chromium 41 e 15, firefox 39 e 17, webkit 39 e 17, mobile-chrome 56 e 0, mobile-safari 54 e 2. Na mesma rodada, NFR-PERF-002 com p95 de 15,2 ms (chromium) e 80,6 ms (mobile-chrome 4×);
+- `npx playwright test e2e/leave-while-saving.spec.ts --retries=0 --workers=1 --repeat-each=10` (1 worker): 250 passaram, 50 por projeto, em 11,3 min.
+
+**Verificação direta.** Sonda Playwright fora do repositório (descartada). Rodou contra um build de `6530632` e, para provar que discrimina, contra um build com a produção de `32fac3d`, nos 5 projetos do `playwright.config.ts`, uma rodada por projeto. A gravação retida é a do E2E: uma transação `readwrite` sobre `characters`, mantida noutra página do mesmo contexto. A falha vem de um script de inicialização que faz o próximo `put` em `characterMeta` lançar. "Fechar" é `page.close({ runBeforeUnload: true })`. Depois de cada diálogo recusado, a sonda liberou a transação, esperou a gravação e fechou de novo.
+
+| Sequência | HEAD (5 projetos) | Produção de `32fac3d` (5 projetos) |
+| :-- | :-- | :-- |
+| "Choose Dwarf" retido; sair pela marca (desktop) ou "Back to My characters" (celular); fechar | diálogo; recusado, revisão 2 ao liberar; fechar de novo não pede | fecha sem diálogo; revisão 1 |
+| O mesmo, saindo pelo About (rodapé, ou menu "···" no celular) | idem | idem |
+| O mesmo, saindo por `page.goBack()` (mesmo documento) | idem | idem |
+| O mesmo, saindo pela troca de hash para `#/` | idem | idem |
+| Saída pela marca e `page.reload()` na Home | diálogo; recusado, o reload não acontece (mesmo documento), e revisão 2 | recarrega sem diálogo; revisão 1 |
+| Apply da Attributes (Intellect +1, Strength −1) retido, fechar no construtor | diálogo; revisão 3 | diálogo (DEF-016); revisão 3 |
+| O mesmo, saindo para a Home antes de fechar | diálogo; revisão 3 | fecha; revisão 2, sem o ajuste |
+| "Roll 3d6" na Dwarf Age retido, fechar no construtor | diálogo; revisão 3 | diálogo (DEF-016); revisão 3 |
+| O mesmo, saindo para a Home antes de fechar | diálogo; revisão 3 | fecha; revisão 2 |
+| Gravação falha; "Try again" retido, fechar no construtor | com `failed`, o `beforeunload` não é cancelado; depois do clique, diálogo; revisão 2 | o mesmo |
+| O mesmo, saindo para a Home antes de fechar | diálogo; revisão 2 | fecha; revisão 1 |
+| Gravação retida; sair para a Home; a gravação falha ao liberar | Home sem alerta, cartão "Unnamed character", "Level 0", "Creating · 1 open"; "Continue" abre a Ancestry sem o Dwarf; fechar não pede | o mesmo |
+| Duas sessões: A com a gravação retida; ir ao B pela hash; fechar; liberar; Human no B com outra retenção; fechar; liberar; fechar | 1º e 2º fechamentos pedem; o 3º, não; A e B na revisão 2 | o 1º fecha sem diálogo; A na revisão 1 |
+| Controle: nada pendente, no construtor, na Home e no About (com um clique antes, para haver ativação) | fecha sem diálogo | o mesmo |
+| "New character" com a transação retida; fechar | fecha sem diálogo, ainda na Home; nenhum personagem criado (0 antes e depois) | o mesmo |
+
+- **Duas sessões.** O B só abre depois que a gravação do A termina, porque o IndexedDB executa as transações na ordem em que foram criadas. No navegador, as duas gravações não se sobrepõem. A soma foi conferida por uma sonda de unidade fora do repositório, com um `createApp` real e duas sessões (ver abaixo).
+- **WebKit, intervalo depois de recusar o diálogo.** Na primeira rodada, o 3º fechamento ainda pediu no `webkit` e no `mobile-safari`. A sonda fechava assim que outra página via a revisão nova. Com o contador exposto só no clone da sonda, ele volta a 0 nos 5 projetos. No WebKit, depois dos diálogos recusados, a página recebe o fim da própria transação 107 a 123 ms depois de a outra página ver o commit, e então o fechamento não pede (6 de 6). Até lá, a gravação está pendente para a página, e o pedido é o comportamento especificado.
+- **Celular:** os projetos mobile-chrome e mobile-safari do Playwright emulam o celular num motor de desktop. O diálogo emitido ali não prova o celular real, onde o ui-design registra que o evento não é confiável.
+- **Criação e falha depois de sair**, como o ui-design emendado registra: a criação fica fora do aviso, e a falha depois de sair não aparece em tela nenhuma (DEF-024, aberto).
+
+**Contador** (sonda de unidade fora do repositório, `createApp` real com um repositório em memória, cada gravação liberada à parte; 3 de 3):
+- com duas sessões, o valor é 2, e volta a 1 e a 0 nas duas ordens de término;
+- uma falha subtrai;
+- duas gravações na fila da mesma sessão contam 2;
+- `open` de outro personagem na mesma sessão, durante a gravação, mantém 1 até ela terminar.
+
+**Janela entre o clique e o registro** (eventos `beforeunload` sintéticos, a partir de `button.click()` dentro da página, com a gravação retida; 5 projetos):
+- na mesma tarefa do clique, não cancelado;
+- depois de uma microtarefa, cancelado;
+- na tarefa seguinte, cancelado.
+
+O fechamento real é outra tarefa e não cai dentro da janela. O `--repeat-each=10` não tem como mostrá-la.
+
+**Renderização da casca.** O `App` lê o contador na raiz. Na sonda, com instrumentação só no clone e "Choose" alternando Dwarf e Human (20 amostras depois de 3 de aquecimento):
+- `App`: 2 renderizações por decisão no HEAD, contra 0 em `32fac3d`;
+- `BuilderReady`: 3 contra 2.
+
+A passagem no clique vem junto com a mudança do snapshot. A extra vem no fim da gravação: o contador volta a 0 numa microtarefa antes do `save: 'saved'`. Ela acontece cerca de 16 ms depois do clique no chromium (mediana de 3,5 ms, máximo 4,8) e cerca de 64 ms no mobile-chrome 4× (mediana de 22,4 ms, máximo 30,8). Pelo método do §5 da FEAT-008 (C25: fim no primeiro quadro depois de o valor aparecer na etapa e no resumo), `npx playwright test e2e/perf.spec.ts -g "NFR-PERF-002" --retries=0 --workers=1`, 3 vezes com cada produção:
+- chromium: p95 de 15,8, 15,7 e 15,0 ms em `32fac3d`, contra 15,1, 15,7 e 16,0 ms no HEAD (limite 100);
+- mobile-chrome 4×: 114,3, 70,3 e 76,6 ms em `32fac3d`, contra 76,7, 72,5 e 53,2 ms no HEAD (limite 200).
+
+A diferença fica dentro da variação entre rodadas.
+
+**NFR-PERF-001.** `skeleton.spec.ts:60`, `:76` e `capacity.spec.ts:44` passam nos 5 projetos: a Home não pede pacotes nem o construtor. A casca nova importa só o `app`, que a Home já importava. No build, o chunk inicial referencia o `Builder` só por `import()` dinâmico e nenhum arquivo de `packs/`.
+
+**Achados.** Rework: nenhum. Defeito de design: nenhum. Novos: nenhum.
 
 **RTM.** Sem mudança.
