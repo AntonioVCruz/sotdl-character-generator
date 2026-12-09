@@ -34,7 +34,7 @@
           "slots": { "adjustment": { "kind": "attribute-shift", "amount": 1, "optional": true } }
         },
         { "id": "step:story", "name": "Story", "page": 11, "regime": "roll-or-choose", "requires": ["step:ancestry"] },
-        { "id": "step:professions-languages", "name": "Professions & languages", "page": 23, "requires": ["step:ancestry"] },
+        { "id": "step:professions-languages", "name": "Professions & languages", "page": 23, "requires": ["step:ancestry"], "fields": ["professions", "languages"] },
         { "id": "step:wealth-equipment", "name": "Wealth & equipment", "page": 25, "requires": ["step:ancestry"] },
         { "id": "step:interesting-thing", "name": "Interesting thing", "page": 26, "requires": ["step:ancestry"] },
         { "id": "step:roleplaying", "name": "Roleplaying", "page": 27, "optional": true, "requires": ["step:ancestry"] },
@@ -63,7 +63,13 @@
         { "id": "characteristic:corruption", "name": "Corruption", "page": 10, "formula": 0 },
 
         { "id": "language:common-tongue", "name": "Common Tongue", "page": 10 },
+        { "id": "language:dark-speech", "name": "Dark Speech", "page": 10 },
         { "id": "language:dwarfish", "name": "Dwarfish", "page": 10 },
+        { "id": "language:elvish", "name": "Elvish", "page": 10 },
+        { "id": "language:high-archaic", "name": "High Archaic", "page": 10 },
+        { "id": "language:trollish", "name": "Trollish", "page": 10 },
+        { "id": "language:secret-language", "name": "Secret Language", "page": 10, "typed": true },
+        { "id": "language:dead-languages", "name": "Dead Languages", "page": 10, "typed": true },
 
         { "id": "talent:determined", "name": "Determined", "page": 12 },
         { "id": "talent:darksight", "name": "Darksight", "page": 17 },
@@ -133,7 +139,7 @@
           "dice": { "count": 1, "sides": 20 },
           "regime": "roll-or-choose",
           "field": "background",
-          "entries": { "1": { "effects": { "corruption": { "target": "characteristic:corruption", "add": 1 } } }, "2": {}, "3": {}, "4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9": {}, "10": {}, "11": {}, "12": {}, "13": {}, "14": {}, "15": {}, "16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
+          "entries": { "1": { "effects": { "corruption": { "target": "characteristic:corruption", "add": 1 } } }, "2": {}, "3": {}, "4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9": {}, "10": {}, "11": {}, "12": { "grants": { "profession": { "kind": "profession", "table": "table:common-professions", "entry": "3" } } }, "13": { "grants": { "language": { "kind": "language" } } }, "14": {}, "15": {}, "16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
         },
         {
           "id": "table:dwarf-personality",
@@ -143,6 +149,14 @@
           "regime": "roll-or-choose",
           "field": "personality",
           "entries": { "3": {}, "4": {}, "5-6": {}, "7-8": {}, "9-12": {}, "13-14": {}, "15-16": {}, "17": {}, "18": {} }
+        },
+        {
+          "id": "table:common-professions",
+          "name": "Common Professions",
+          "page": 24,
+          "dice": { "count": 1, "sides": 20 },
+          "regime": "choice",
+          "entries": { "1": {}, "2": {}, "3": { "name": "Artisan" }, "4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9": {}, "10": {}, "11": {}, "12": {}, "13": {}, "14": {}, "15": {}, "16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
         },
 
         {

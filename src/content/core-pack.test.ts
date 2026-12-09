@@ -136,10 +136,39 @@ describe('official core pack', () => {
     }
   })
 
-  it('FR-CALC-010: Dwarf Background 1 adds 1 to Corruption, and no other Background entry has an effect yet (D12)', () => {
+  it('FR-CALC-010, FR-STEP-015: Dwarf Background 1 adds 1 to Corruption, 12 grants Artisan and 13 a language to choose; no other entry has an effect or grant', () => {
     const entries = table('table:dwarf-background').entries
     expect(entries['1']).toEqual({ effects: { corruption: { target: 'characteristic:corruption', add: 1 } } })
-    expect(Object.entries(entries).filter(([key, entry]) => key !== '1' && Object.keys(entry).length > 0)).toEqual([])
+    expect(entries['12']).toEqual({ grants: { profession: { kind: 'profession', table: 'table:common-professions', entry: '3' } } })
+    expect(entries['13']).toEqual({ grants: { language: { kind: 'language' } } })
+    expect(Object.entries(entries).filter(([key, entry]) => !['1', '12', '13'].includes(key) && Object.keys(entry).length > 0)).toEqual([])
+  })
+
+  it('FR-CONT-005, FR-CONT-008: the eight core languages in the order of p.10, only Secret Language and Dead Languages typed (FEAT-012 AC-1)', () => {
+    const languages = book.components.flatMap((c) => c.items).filter((candidate) => isItemOf(candidate, 'language'))
+    expect(languages).toEqual([
+      { id: 'language:common-tongue', name: 'Common Tongue', page: 10 },
+      { id: 'language:dark-speech', name: 'Dark Speech', page: 10 },
+      { id: 'language:dwarfish', name: 'Dwarfish', page: 10 },
+      { id: 'language:elvish', name: 'Elvish', page: 10 },
+      { id: 'language:high-archaic', name: 'High Archaic', page: 10 },
+      { id: 'language:trollish', name: 'Trollish', page: 10 },
+      { id: 'language:secret-language', name: 'Secret Language', page: 10, typed: true },
+      { id: 'language:dead-languages', name: 'Dead Languages', page: 10, typed: true },
+    ])
+  })
+
+  it('FR-CONT-008, FR-STEP-015: Common Professions is a d20 choice table on p.24 with 20 single entries, only 3 named Artisan, with no field (FEAT-012 AC-1; D36)', () => {
+    const common = table('table:common-professions')
+    expect(common).toMatchObject({ name: 'Common Professions', page: 24, dice: { count: 1, sides: 20 }, regime: 'choice' })
+    expect(common.field).toBeUndefined()
+    expect(Object.keys(common.entries).sort((a, b) => parseInt(a) - parseInt(b))).toEqual(Array.from({ length: 20 }, (_, i) => String(i + 1)))
+    expect(Object.entries(common.entries).filter(([, entry]) => Object.keys(entry).length > 0)).toEqual([['3', { name: 'Artisan' }]])
+  })
+
+  it('FR-STEP-015, FR-STEP-020: the Professions & languages step gathers the professions and languages fields (FEAT-012 AC-1; D12)', () => {
+    expect(item('step:professions-languages')).toMatchObject({ page: 23, fields: ['professions', 'languages'] })
+    expect(item('step:professions-languages')).not.toHaveProperty('slots')
   })
 
   it('FR-FLOW-002: keeps the 8 steps of the level 0 procedure, every step after Ancestry requiring it', () => {
