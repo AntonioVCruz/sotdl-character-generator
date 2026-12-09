@@ -1,6 +1,6 @@
 # UX Foundations: Gerador de personagens SotDL
 
-> Status: Revisado (aprovado em 2026-11-16) · Última atualização: 2026-11-17 (emenda do ui-design da FEAT-011: E12, P1). Antes: 2026-11-16 (D40; emenda 3 da FEAT-009; E10 e E11 do ui-design da FEAT-009)
+> Status: Revisado (aprovado em 2026-11-16) · Última atualização: 2026-12-09 (emenda 3 do technical-design da FEAT-012: a tabela de nomes da F2 passa à FEAT-032). Antes: 2026-11-17 (emenda do ui-design da FEAT-011: E12, P1) e 2026-11-16 (D40; emenda 3 da FEAT-009; E10 e E11 do ui-design da FEAT-009)
 > Fontes: `docs/srs.md` v1.2 · `docs/architecture.md` · `docs/use-cases.md` · princípios · wireframe v1 (`docs/reference/wireframe/`, `docs/reference/screens/`)
 > Design system: **`docs/design.md` + `docs/tokens.json`** (fonte única de todos os valores de design; este documento referencia, não repete)
 
@@ -135,7 +135,7 @@ flowchart LR
     dlg -->|"Keep current"| card
 ```
 
-Os modos de cada tabela seguem a A5.1. O nome a digitar só aparece quando a entrada é um nome curto deixado fora do pacote (D36; ex.: profissões, SCR-WEB-010). Nas tabelas cujas entradas são descrições fora do pacote (P22; as de história: Age, Build, Appearance, Background, Personality), a grade mostra só faixa e página, e o resultado segue o estado "sem texto" do `roll-card`; texto próprio do jogador é o Write (FEAT-010). Como o pacote marca uma tabela de nomes fica para o detailed-design da FEAT-012.
+Os modos de cada tabela seguem a A5.1. O nome a digitar só aparece quando a entrada é um nome curto deixado fora do pacote (D36; ex.: profissões, SCR-WEB-010). Nas tabelas cujas entradas são descrições fora do pacote (P22; as de história: Age, Build, Appearance, Background, Personality), a grade mostra só faixa e página, e o resultado segue o estado "sem texto" do `roll-card`; texto próprio do jogador é o Write (FEAT-010). Como o pacote marca uma tabela de nomes fica para o detailed-design da FEAT-032.
 
 Na troca dentro da própria vaga (Reroll, Choose → Choose, troca de modo), o valor que sai vai só para o log como desfeito; o que dependia dele fica *set aside* (D40 (4)). Voltar a uma escolha anterior (Human → Dwarf) mostra como *restored* as decisões dela, com os valores originais (UC-010 1b).
 
