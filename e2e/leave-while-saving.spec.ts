@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { createCharacter } from './flow.ts'
 
 // DEF-016 (NFR-REL-001; ui-design da FEAT-007, Builder frame, "Saída com gravação pendente"): enquanto a decisão grava,
@@ -109,5 +109,69 @@ test('DEF-016 NFR-REL-001: with nothing being saved, closing the tab asks nothin
   await other.goto('#/about')
   await expect.poll(() => stored(other, id)).toEqual({ revision: 2, log: 1, ancestry: 'ancestry:dwarf' })
 
+  expect(await closeAsking(page, 'accept')).toBe('closed')
+})
+
+// DEF-022 (NFR-REL-001; technical-design da FEAT-007, D12; ui-design, Builder frame, "Saída com gravação pendente",
+// emenda de 2026-12-09): o aviso ao sair é da casca do app. Com a gravação retida, sair do construtor pelo app e fechar a
+// aba noutra tela também pergunta. A mesma transação retida do DEF-016 é a única espera.
+
+const isMobile = (testInfo: TestInfo) => testInfo.project.name.startsWith('mobile')
+
+/** Sai do construtor pelo app: a marca ou o About do rodapé no desktop; "Back to My characters" ou o menu "···" no celular. */
+async function exitBuilder(page: Page, testInfo: TestInfo, to: 'home' | 'about') {
+  if (to === 'home') {
+    const link = isMobile(testInfo) ? 'Back to My characters' : 'SotDL Generator'
+    await page.getByRole('link', { name: link }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'My characters' })).toBeVisible()
+  } else {
+    if (isMobile(testInfo)) {
+      await page.getByRole('button', { name: 'More' }).click()
+      await page.getByRole('menuitem', { name: 'About' }).click()
+    } else await page.getByRole('contentinfo').getByRole('link', { name: 'About' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'About' })).toBeVisible()
+  }
+  await expect(page.getByRole('navigation', { name: 'Creation steps' })).toHaveCount(0)
+}
+
+for (const to of ['home', 'about'] as const) {
+  test(`DEF-022 NFR-REL-001 FR-CHAR-009: with the save held, after leaving the builder for the ${to === 'home' ? 'Home' : 'About'}, closing the tab asks first, and the choice survives`, async ({
+    page,
+    context,
+  }, testInfo) => {
+    const builder = await createCharacter(page)
+    const id = builder.slice(builder.lastIndexOf('/') + 1)
+    const other = await context.newPage()
+    await other.goto('#/about')
+    const hold = await holdCharacters(other)
+
+    await chooseDwarf(page)
+    await exitBuilder(page, testInfo, to)
+    expect(await closeAsking(page, 'dismiss')).toBe('beforeunload')
+    expect(page.isClosed()).toBe(false)
+
+    await hold.release()
+    await expect.poll(() => stored(other, id)).toEqual({ revision: 2, log: 1, ancestry: 'ancestry:dwarf' })
+    await page.close()
+
+    const again = await context.newPage()
+    await again.goto(`${builder}/ancestry`)
+    await expect(again.getByRole('radio', { name: 'Dwarf, your choice' })).toBeChecked()
+    expect(await stored(again, id)).toEqual({ revision: 2, log: 1, ancestry: 'ancestry:dwarf' })
+  })
+}
+
+test('DEF-022 NFR-REL-001: with the save done before leaving the builder, closing the tab on the Home asks nothing', async ({
+  page,
+  context,
+}, testInfo) => {
+  const builder = await createCharacter(page)
+  const id = builder.slice(builder.lastIndexOf('/') + 1)
+  await chooseDwarf(page)
+  const other = await context.newPage()
+  await other.goto('#/about')
+  await expect.poll(() => stored(other, id)).toEqual({ revision: 2, log: 1, ancestry: 'ancestry:dwarf' })
+
+  await exitBuilder(page, testInfo, 'home')
   expect(await closeAsking(page, 'accept')).toBe('closed')
 })
