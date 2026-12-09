@@ -1,6 +1,6 @@
 # Especificação de Requisitos de Software: Gerador de personagens SotDL
 
-> Versão: 1.3 · Status: Finalizado · Última atualização: 2026-11-24
+> Versão: 1.3.1 · Status: Finalizado · Última atualização: 2026-12-09
 > Sintaxe dos requisitos: EARS, em português — "Quando ⟨evento⟩, o sistema deve ⟨resposta⟩"; "Enquanto ⟨estado⟩, o sistema deve …"; "Onde ⟨recurso⟩, o sistema deve …"; "Se ⟨situação indesejada⟩, então o sistema deve …"; ubíquo: "O sistema deve …"
 
 ## Histórico de revisões
@@ -13,6 +13,7 @@
 | 1.2 | 2026-11-15 | Antônio Cruz | Emenda 1 da FEAT-009 e D40 (mudança a montante não destrutiva; log só como registro). Alteradas: FR-DEC-019 (Enter result por expressão de dado); FR-CHG-001, 002, 004, 005, 008, 011, 012, 013 (remover passa a suspender); FR-CHG-015 (reescrita, Should); FR-CHG-016 (no construtor, sem "Change" no log, Should); FR-LOG-007, 013, 014 (suspensão e restauração); FR-CONT-016 (suspende e restaura); notas em FR-CHAR-018, 019, FR-DEC-015, FR-LOG-009, FR-CONT-015. Novas: FR-CHG-018 (restauração, Must), FR-CHG-019 (suspensas guardadas no personagem, Must), FR-CHG-020 (descartar suspensas, Should), FR-CHG-021 (inelegível pela regra, Should). Restrição nova em 2.5: log só como registro. 235 FR. |
 | 1.2.1 | 2026-11-17 | Antônio Cruz | Notas da FEAT-011 em FR-CHG-009 e FR-DEC-016; nenhum requisito muda. |
 | 1.3 | 2026-11-24 | Antônio Cruz | Emenda da FEAT-010 (technical-design §8, D2 e D11): FR-DEC-014 passa de Must a Should, com a nota "Não ocorre com o conteúdo do MVP"; nota na FR-CHG-018 sobre a validade da decisão escrita. O texto de nenhum requisito muda. 235 FR. |
+| 1.3.1 | 2026-12-09 | Antônio Cruz | Emenda 2 da FEAT-012 (technical-design §8, D3, com a emenda do design de 2026-12-09): nota na FR-DEC-009 sobre os idiomas de nome digitado do core (Secret Language e Dead Languages). O texto de nenhum requisito muda. 235 FR. |
 
 ## 1. Introdução
 
@@ -229,7 +230,7 @@ Navegador moderno, em computador e celular (largura a partir de 390px, SCR-16). 
 | FR-DEC-006 | Quando a tabela usar rolagens encadeadas, o sistema deve rolar cada etapa na tabela que a etapa anterior indicar. | Must | Active | Ex.: d6 do tipo e d20 na tabela do tipo (SCR-08, SCR-10). |
 | FR-DEC-007 | Quando um resultado for obtido, o sistema deve exibir o valor, os dados, a tabela, o cálculo com cada modificador, o resultado e os seus efeitos mecânicos. | Must | Active | Wireframe §4 (cartão de rolagem). |
 | FR-DEC-008 | Quando o resultado for uma entrada sem texto, o sistema deve exibir "No text added for this entry" com a faixa e a página. | Must | Active | D35, P22. Botão "Add text" fora do MVP (P9a). |
-| FR-DEC-009 | Quando o usuário rolar ou escolher uma entrada cujo nome não vem no pacote, o sistema deve oferecer um campo para o usuário digitar o nome. | Must | Active | D36. No Choose, escolhe-se a faixa. Nome em branco conta como decisão aberta. |
+| FR-DEC-009 | Quando o usuário rolar ou escolher uma entrada cujo nome não vem no pacote, o sistema deve oferecer um campo para o usuário digitar o nome. | Must | Active | D36. No Choose, escolhe-se a faixa. Nome em branco conta como decisão aberta. Vale também para os idiomas de nome digitado do core, Secret Language e Dead Languages (p.10): o jogador digita o nome (aparado; em branco conta como decisão aberta); pode haver mais de um de cada, distinguidos pelo idioma e pelo nome; o "already yours" (FR-DEC-013) nunca desabilita um idioma de nome digitado como opção; nas escolhas de leitura, eles aparecem pelo nome. Nota da v1.3.1. |
 | FR-DEC-010 | Quando um resultado gerar uma subdecisão, o sistema deve oferecê-la junto do resultado. | Must | Active | P30. Ex.: "Language +1 (choose)". |
 | FR-DEC-011 | Enquanto uma subdecisão estiver sem resposta, o sistema deve contá-la como decisão aberta. | Must | Active | P4, P30. |
 | FR-DEC-012 | Quando o sistema exibir as entradas de uma tabela para escolha, o sistema deve mostrar a faixa do dado de cada entrada. | Must | Active | SCR-09, SCR-10. |
