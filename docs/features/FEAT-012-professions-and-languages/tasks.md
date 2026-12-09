@@ -9,7 +9,7 @@
       Pronto quando: os testes do AC-2 e do AC-17 passam no `schemas.test.ts`, com pacote fictício, inclusive os documentos e logs gravados até a FEAT-010; `npm run packs:check` verde com o pacote de hoje; as suítes passam sem mudança.
 
 - [ ] T2 — Pacote do core (design §4; D3, D10, D11; FR-CONT-008, FR-STEP-015)
-      Em `packs/sotdl.core.json`, pela tabela da §4: os seis idiomas novos na ordem da p.10 (Dark Speech, Elvish, High Archaic e Trollish entre os dois que existem; depois o Secret Language e o Dead Languages, com `typed`); a `table:common-professions`; as concessões da Background 12 e 13; os `fields` da Professions & languages. A expectativa 1 do §7 muda aqui.
+      Em `packs/sotdl.core.json`, pela tabela da §4: os seis idiomas novos na ordem da p.10 (Common Tongue, Dark Speech, Dwarfish, Elvish, High Archaic, Trollish, Secret Language, Dead Languages: o Dark Speech entre os dois que existem, os outros depois do Dwarfish; o Secret Language e o Dead Languages com `typed`); a `table:common-professions`; as concessões da Background 12 e 13; os `fields` da Professions & languages. A expectativa 1 do §7 muda aqui.
       Até a T3, o motor ignora as concessões (nenhuma vaga nova, nenhuma tela muda), e o `evaluate` só ganha opções de idioma que ninguém lê.
       Pronto quando: os testes do AC-1 passam no `core-pack.test.ts`; `npm run packs:check` verde, sem id removido; as demais suítes verdes.
 
