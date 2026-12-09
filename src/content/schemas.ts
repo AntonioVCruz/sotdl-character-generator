@@ -5,7 +5,8 @@ z.config({ jitless: true })
 
 // Formato do pacote, `format: 1` (FEAT-007 technical-design §3.1; ADR-003, ADR-004, ADR-005).
 // Objetos estritos: campo desconhecido é recusado, o que barra texto livre no pacote oficial (P22, FR-CONT-004).
-// Os únicos textos são `name` de entidade e `abbr` de livro.
+// Os únicos textos são `name` de entidade, `abbr` de livro e o `name` de uma entrada de tabela, nome curto que outra
+// regra referencia (D36; FEAT-012 §3.1).
 
 const slug = '[a-z0-9-]+'
 
@@ -46,11 +47,24 @@ const effectSchema = z.union([
   z.strictObject({ target: effectTarget, set: z.number() }),
 ])
 
+/**
+ * Concessão de uma entrada (FEAT-012 §3.1): `language` abre a escolha de um idioma junto do resultado; `profession` dá a
+ * profissão fixa, a entrada nomeada de uma tabela (D10).
+ */
+const entryGrantSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('language') }),
+  z.strictObject({ kind: z.literal('profession'), table: tableId, entry: entryKey }),
+])
+
 const entrySchema = z.strictObject({
   // Ausente: a página da tabela.
   page: page.optional(),
   entity: entityId.optional(),
+  // Nome curto referenciado por uma concessão `profession` (D36); nunca descrição.
+  name: name.optional(),
   effects: z.record(localName, effectSchema).optional(),
+  // ADR-003: objeto com chave, que forma a chave da vaga filha (ADR-004 §3).
+  grants: z.record(localName, entryGrantSchema).optional(),
 })
 
 /** Campo da ficha que recebe o resultado (P28; FR-SHEET-006). */
@@ -137,6 +151,8 @@ const itemSchemas = {
     optional: z.literal(true).optional(),
     requires: z.array(stepId).optional(),
     slots: z.record(localName, slotDefSchema).optional(),
+    // Campos da ficha que a etapa reúne (P28; FEAT-012 D12): o corpo da tela.
+    fields: z.array(sheetField).optional(),
   }),
   attribute: z.strictObject({ id: attributeId, name, page, modifier: formulaSchema }),
   // D5: a fórmula padrão fica no item; a ancestralidade pode substituí-la.
@@ -160,7 +176,8 @@ const itemSchemas = {
     grants: z.record(localName, grantedSlotSchema).optional(),
   }),
   talent: z.strictObject({ id: talentId, name, page }),
-  language: z.strictObject({ id: languageId, name, page }),
+  // `typed`: o jogador digita o nome (Secret Language e Dead Languages; FEAT-012 D3).
+  language: z.strictObject({ id: languageId, name, page, typed: z.literal(true).optional() }),
   // FEAT-009 §3.1: cada tabela declara o próprio regime (princípios §1.1); as entradas são objeto com chave (ADR-003).
   table: z.strictObject({
     id: tableId,
@@ -190,6 +207,7 @@ export type CreatureTypeItem = ItemOf<'creature-type'>
 export type Dice = z.infer<typeof diceSchema>
 export type EntryKey = z.infer<typeof entryKey>
 export type Entry = z.infer<typeof entrySchema>
+export type EntryGrant = z.infer<typeof entryGrantSchema>
 export type Effect = z.infer<typeof effectSchema>
 export type SheetField = z.infer<typeof sheetField>
 export type TableRegime = TableItem['regime']
@@ -326,7 +344,7 @@ const decisionSchema = z.discriminatedUnion('mode', [
 
 const named = z.strictObject({ id: z.string().min(1), name })
 
-/** `kind` de vaga, como o motor os nomeia (FEAT-007, FEAT-008, FEAT-009). */
+/** `kind` de vaga, como o motor os nomeia (FEAT-007, FEAT-008, FEAT-009; `name`, FEAT-012 D7). */
 export const slotKind = z.enum([
   'choose-entity',
   'choose-value',
@@ -335,6 +353,7 @@ export const slotKind = z.enum([
   'attribute-shift',
   'table',
   'roll-effect',
+  'name',
 ])
 
 const rollBase = { count: z.number().int().min(1), sides: z.number().int().min(2), modifier: z.number().int(), total: z.number().int(), rolls: z.number().int().min(1).optional() }
@@ -545,7 +564,9 @@ function checkFormatRules(book: { components: Component[] }, ctx: z.RefinementCt
     }
   }
 
-  for (const { item: table, path } of ofKind('table')) checkTable(table, path, issue, (id) => byId.has(id))
+  const tables = ofKind('table')
+  for (const { item: table, path } of tables) checkTable(table, path, issue, (id) => byId.has(id))
+  checkEntryNames(tables, issue)
 
   // ADR-004 §2: nenhum ciclo entre fórmulas. Um grafo por ancestralidade (o padrão com as fórmulas que ela
   // substitui), para que duas ancestralidades com fórmulas cruzadas não acusem ciclo falso. Os limites são
@@ -626,6 +647,43 @@ function checkTable(table: ItemOf<'table'>, path: Path, issue: (path: Path, mess
     next = Math.max(next, end + 1)
   }
   if (next <= max) issue([...path, 'entries'], `gap: no entry covers ${next === max ? next : `${next}-${max}`}`)
+}
+
+/**
+ * Concessões e nomes de entrada (FEAT-012 §3.1): a concessão `profession` aponta para uma tabela do livro, para uma
+ * chave dela e para uma entrada com `name`; toda entrada com `name` é apontada por uma concessão `profession` do mesmo
+ * livro (D36); `name` e `entity` não vão juntos (D38: o nome da entidade vem da entidade).
+ */
+function checkEntryNames(tables: Located<TableItem>[], issue: (path: Path, message: string) => void) {
+  const byId = new Map(tables.map((table) => [table.item.id, table.item]))
+  const referenced = new Set<string>()
+  for (const { item: table, path } of tables) {
+    for (const [key, entry] of Object.entries(table.entries)) {
+      const at = [...path, 'entries', key]
+      if (entry.name !== undefined && entry.entity !== undefined) {
+        issue([...at, 'name'], `entry ${key} has an entity, so its name comes from ${entry.entity}`)
+      }
+      for (const [grantId, grant] of Object.entries(entry.grants ?? {})) {
+        if (grant.kind !== 'profession') continue
+        const target = byId.get(grant.table)
+        if (!target) {
+          issue([...at, 'grants', grantId, 'table'], `unknown table ${grant.table}`)
+          continue
+        }
+        referenced.add(`${grant.table} ${grant.entry}`)
+        const pointed = Object.hasOwn(target.entries, grant.entry) ? target.entries[grant.entry] : undefined
+        if (!pointed) issue([...at, 'grants', grantId, 'entry'], `${grant.entry} is not an entry of ${grant.table}`)
+        else if (pointed.name === undefined) issue([...at, 'grants', grantId, 'entry'], `entry ${grant.entry} of ${grant.table} has no name`)
+      }
+    }
+  }
+  for (const { item: table, path } of tables) {
+    for (const [key, entry] of Object.entries(table.entries)) {
+      if (entry.name !== undefined && !referenced.has(`${table.id} ${key}`)) {
+        issue([...path, 'entries', key, 'name'], `entry ${key} has a name, but no profession grant of this book points to it`)
+      }
+    }
+  }
 }
 
 /** Primeiro ciclo entre características, como a lista dos nós do ciclo. */

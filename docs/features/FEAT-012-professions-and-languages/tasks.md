@@ -4,7 +4,7 @@
 > Status: nenhuma feita · Última atualização: 2026-12-09 (emenda do design depois da revisão: T2 e T3)
 > Antes da T1: as emendas 1 a 3 do §8 aplicadas, e o `ui-design.md` desta feature pronto antes da T6 (C11). Todo "pronto quando" inclui `npm run typecheck` e `npm run lint` verdes, e as suítes das features anteriores verdes, salvo as expectativas do §7 que a própria tarefa muda (C8). Vitest a partir de `C:` maiúsculo; E2E por `npx playwright test …` (C24). Nomes de idioma digitado e de qualquer texto do jogador nos testes são inventados (P22).
 
-- [ ] T1 — Schema do pacote e do log (design §3.1, §4; D3, D10, D12; FR-CONT-008)
+- [x] T1 — Schema do pacote e do log (design §3.1, §4; D3, D10, D12; FR-CONT-008)
       Em `src/content/schemas.ts`: `typed` no item `language`; `name` e `grants` (`language`, `profession`) na entrada; `fields` na etapa; `'name'` no `slotKind`; as três regras de formato da §3.1 no `checkTable` (ou ao lado), com caminho; o tipo `EntryGrant` exportado.
       Pronto quando: os testes do AC-2 e do AC-17 passam no `schemas.test.ts`, com pacote fictício, inclusive os documentos e logs gravados até a FEAT-010; `npm run packs:check` verde com o pacote de hoje; as suítes passam sem mudança.
 

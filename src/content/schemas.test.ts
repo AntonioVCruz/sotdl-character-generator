@@ -261,6 +261,65 @@ describe('pack schema: tables and creature types', () => {
   })
 })
 
+describe('pack schema: entry grants and entry names (FEAT-012)', () => {
+  // Itens novos no fim do componente: 12 é a tabela que concede, 13 a de ofícios, 14 um idioma de nome digitado.
+  const TRADES = { '1-5': { name: 'Tinker' }, '6': {} }
+  const grantBook = (past: Record<string, unknown>, trades: Record<string, unknown> = TRADES) => {
+    const book = testBook()
+    items(book).push(
+      { id: 'table:gnome-past', name: 'Gnome Past', page: 7, dice: { count: 1, sides: 6 }, regime: 'roll-or-choose', field: 'background', entries: past },
+      { id: 'table:gnome-trades', name: 'Gnome Trades', page: 8, dice: { count: 1, sides: 6 }, regime: 'choice', entries: trades },
+      { id: 'language:cant', name: 'Cant', page: 4, typed: true },
+    )
+    return book
+  }
+  const profession = (table: string, entry: string) => ({ grants: { trade: { kind: 'profession', table, entry } } })
+  const grantAt = (field: string) => `components.0.items.12.entries.4-6.grants.trade.${field}`
+  const blank = { '1-6': {} }
+
+  it('FR-CONT-008, FR-STEP-015: accepts a language grant, a profession grant pointing to a named entry, a typed language and step fields (AC-2)', () => {
+    const book = grantBook({ '1-3': { grants: { language: { kind: 'language' } } }, '4-6': profession('table:gnome-trades', '1-5') })
+    ;(items(book)[2] as { fields?: string[] }).fields = ['professions', 'languages']
+    expect(issues(book)).toEqual([])
+    expect(bookSchema.parse(book)).toEqual(book)
+  })
+
+  it('FR-CONT-008: rejects a profession grant for a missing table, a missing entry and an entry without name, with the path (AC-2)', () => {
+    expect(issues(grantBook({ '1-3': {}, '4-6': profession('table:gnome-songs', '1-5') }, blank))).toEqual([
+      { path: grantAt('table'), message: 'unknown table table:gnome-songs' },
+    ])
+    expect(issues(grantBook({ '1-3': {}, '4-6': profession('table:gnome-trades', '7') }, blank))).toEqual([
+      { path: grantAt('entry'), message: '7 is not an entry of table:gnome-trades' },
+    ])
+    expect(issues(grantBook({ '1-3': {}, '4-6': profession('table:gnome-trades', '1-6') }, blank))).toEqual([
+      { path: grantAt('entry'), message: 'entry 1-6 of table:gnome-trades has no name' },
+    ])
+    // A concessão aponta para uma tabela, nunca para outro tipo de item.
+    expect(issues(grantBook({ '1-3': {}, '4-6': profession('language:cant', '1-5') }, blank))).toEqual([
+      expect.objectContaining({ path: grantAt('table') }),
+    ])
+  })
+
+  it('FR-CONT-008: rejects an entry name no profession grant points to, and an entry with name and entity, with the path (AC-2; D36, D38)', () => {
+    expect(issues(grantBook(blank))).toEqual([
+      { path: 'components.0.items.13.entries.1-5.name', message: 'entry 1-5 has a name, but no profession grant of this book points to it' },
+    ])
+    const book = grantBook({ '1-3': {}, '4-6': profession('table:gnome-trades', '1-5') }, { '1-5': { name: 'Tinker', entity: 'language:cant' }, '6': {} })
+    expect(issues(book)).toEqual([
+      { path: 'components.0.items.13.entries.1-5.name', message: 'entry 1-5 has an entity, so its name comes from language:cant' },
+    ])
+  })
+
+  it('FR-CONT-004: rejects an unknown grant kind, an extra field in a grant, an empty entry name and typed other than true (AC-2)', () => {
+    expect(issues(grantBook({ '1-3': { grants: { x: { kind: 'talent' } } }, '4-6': profession('table:gnome-trades', '1-5') }))).not.toEqual([])
+    expect(issues(grantBook({ '1-3': { grants: { x: { kind: 'language', name: 'Cant' } } }, '4-6': profession('table:gnome-trades', '1-5') }))).not.toEqual([])
+    expect(issues(grantBook({ '1-6': profession('table:gnome-trades', '1-5') }, { '1-5': { name: '' }, '6': {} }))).not.toEqual([])
+    const untyped = grantBook({ '1-3': {}, '4-6': profession('table:gnome-trades', '1-5') })
+    ;(items(untyped)[14] as { typed: unknown }).typed = false
+    expect(issues(untyped)).toEqual([expect.objectContaining({ path: 'components.0.items.14.typed' })])
+  })
+})
+
 describe('character document v1: table decisions and log', () => {
   const base = {
     schema: 1,
@@ -524,6 +583,45 @@ describe('character document v1: table decisions and log', () => {
         expect(accepts({ ...base, log: [{ ...writtenEntry, result }] })).toBe(false)
       }
       expect(accepts({ ...base, log: [{ ...writtenEntry, mode: 'typed' }] })).toBe(false)
+    })
+
+    it('FR-DEC-009, FR-LOG-001: accepts the language choice, the typed name and the entry with slotKind "name" (FEAT-012 AC-17)', () => {
+      const LANGUAGE = 'origin=gnome/past=1-3/language'
+      const NAME = `${LANGUAGE}=cant/name`
+      const nameEntry = {
+        id: 9,
+        at: '2026-01-01T00:00:00.000Z',
+        kind: 'decision',
+        slot: NAME,
+        slotKind: 'name',
+        step: { id: 'step:traits', name: 'Traits' },
+        origin: { id: 'language:cant', name: 'Cant' },
+        mode: 'written',
+        subject: { id: 'language:cant', name: 'Cant' },
+        source: { book: 'test.book', abbr: 'TB', page: 4 },
+        result: { text: "Thieves' Hand" },
+      }
+      const document = {
+        ...withDecisions({
+          [LANGUAGE]: { mode: 'chosen', value: 'language:cant', logged: 8 },
+          [NAME]: { mode: 'written', text: "Thieves' Hand", logged: 9 },
+        }),
+        log: [nameEntry],
+      }
+      expect(characterDocumentSchema.parse(document)).toEqual(document)
+      expect(accepts({ ...base, log: [{ ...nameEntry, slotKind: 'typed-name' }] })).toBe(false)
+    })
+
+    it('FR-CHG-019: documents and logs saved up to FEAT-010 stay valid with the FEAT-012 schema (FEAT-012 AC-17)', () => {
+      const saved = {
+        ...withDecisions({
+          'origin=gnome/past': { mode: 'chosen', value: '11-17', book: 'test.book', logged: 5 },
+          [AGE]: { ...written, rolls: 1 },
+          'origin=gnome/stature': { mode: 'chosen', value: 0.5, logged: 2 },
+        }),
+        log: [...logEntries, writtenEntry],
+      }
+      expect(characterDocumentSchema.parse(saved)).toEqual(saved)
     })
 
     it('FR-CHG-019: documents and logs saved up to FEAT-011 stay valid, unchanged (AC-14)', () => {
