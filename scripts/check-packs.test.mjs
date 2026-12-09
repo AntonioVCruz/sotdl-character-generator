@@ -118,3 +118,32 @@ describe('removed choose-value options and moved root slots', () => {
     expect(removedIds(base, current)).toEqual([])
   })
 })
+
+// DEF-023 (ADR-004 §1 e §3): a vaga de uma concessão `table` se forma pela tabela que ela aponta (`grantedSlots`,
+// src/engine/evaluate.ts:529-533), e a decisão é conferida contra as entradas dessa tabela (`tableResult`,
+// src/engine/evaluate.ts:587-591): apontada para outra tabela, a decisão fica suspensa, ou ativa com outro sentido.
+describe('repointed table grants', () => {
+  const book = (items) => ({ 'test.book.json': { id: 'test.book', components: [{ id: 'base', items }] } })
+  const dwarf = (grants) => ({ id: 'ancestry:dwarf', name: 'Dwarf', grants })
+  const grant = (table) => ({ kind: 'table', step: 'step:story', table })
+  const tables = [
+    { id: 'table:dwarf-age', name: 'Age', entries: { 3: {}, '13-15': {} } },
+    { id: 'table:dwarf-build', name: 'Build', entries: { 3: {}, '13-15': {} } },
+  ]
+  const base = book([dwarf({ age: grant('table:dwarf-age') }), ...tables])
+
+  it('DEF-023 FR-CONT-006: flags a table grant pointed to another table, qualified by its owner and grant (age → build on the Dwarf)', () => {
+    const current = book([dwarf({ age: grant('table:dwarf-build') }), ...tables])
+    expect(removedIds(base, current)).toEqual(['ancestry:dwarf grants.age.table=table:dwarf-age (was in packs/test.book.json)'])
+  })
+
+  it('DEF-023 FR-CONT-006: flags a removed table grant once, without its table', () => {
+    const current = book([dwarf({}), ...tables])
+    expect(removedIds(base, current)).toEqual(['ancestry:dwarf grants.age (was in packs/test.book.json)'])
+  })
+
+  it('DEF-023 FR-CONT-006: accepts a new table grant', () => {
+    const current = book([dwarf({ age: grant('table:dwarf-age'), build: grant('table:dwarf-build') }), ...tables])
+    expect(removedIds(base, current)).toEqual([])
+  })
+})
