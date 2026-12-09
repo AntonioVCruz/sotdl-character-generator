@@ -1,7 +1,7 @@
 # UI Design: FEAT-012 — Idiomas e concessões por resultado
 
 > Feature de: `docs/implementation-plan.md` · Par com: `technical-design.md`
-> Telas: SCR-WEB-009, SCR-WEB-010, SCR-WEB-007, SCR-WEB-003 (Decide now) e a moldura · Modo: por feature · Status: Verified · Data: 2026-12-09
+> Telas: SCR-WEB-009, SCR-WEB-010, SCR-WEB-007, SCR-WEB-003 (Decide now) e a moldura · Modo: por feature, re-verificado depois da emenda do `design.md` (`ddb3340`) · Status: Verified · Data: 2026-12-09
 
 Autoridade: `docs/design.md` e `docs/tokens.json`. Todo valor visual abaixo é token (`--…`) ou classe `.typography-*`; breakpoints pelos `@custom-media` da FEAT-007. Ícones Lucide, decorativos com `aria-hidden`. Texto da interface em inglês, sem texto dos livros (P22); o nome de idioma digitado de exemplo é o do AC-4, inventado: "Thieves' Hand". Este documento acrescenta e troca estados das telas da FEAT-007 a FEAT-011, sem editá-las. Fora desta feature: as vagas de profissão, o campo "Name" das profissões, a troca por idioma e o renomear (FEAT-032); o `language-or-profession` do Human (FEAT-016); a profissão da família do *Only Human* (FEAT-005); as concessões do mestre (FEAT-019); as tabelas aguardando (FEAT-024).
 
@@ -12,7 +12,7 @@ Autoridade: `docs/design.md` e `docs/tokens.json`. Todo valor visual abaixo é t
 - **Estratégia e fonte:** code-native; esta seção é o design dos estados novos. A tela é a da FEAT-009, com os estados da FEAT-010 e da FEAT-011.
 - **Composição:** no `roll-card`, os chips de concessão entram na linha de efeitos ([grant-chips](#grant-chips)), e a vaga de idioma concedida pela entrada vigente, com a vaga do nome abaixo, entra como uma `subdecision` logo abaixo da coluna de resultado, na largura do corpo do cartão ([language-open](#language-open)). Essas vagas saem da lista de pendências não-tabela do `TablesStep` (a da FEAT-009, item 4), onde a T3 as põe com o texto provisório.
 - **Dados** (technical-design §3.2, §3.4): `entry.grants` para os chips; as vagas cuja `parentKey` é a vaga `table` do cartão (`choose-entity` com `of: 'language'`) e, abaixo, a vaga `name` filha dela; `slot.options` com `owned`, `typed` e a procedência; `session.decide(key, id)`, `session.write(key, text)` e `session.clear(key)`; `decisions[key].logged` para a marca do clique.
-- **Conformidade:** `subdecision`, `range-grid` (com o estado "already yours"), `text-input` com a Validação e o estado "error" (emenda D-ERR), `button-primary`, `button-secondary`, `effect-chip` e `source-badge`, como o `design.md` §4 os define. O `range-grid` aqui escolhe uma entidade, não uma faixa: cada botão traz o nome e o selo da opção, sem faixa, porque a vaga não é tabela; o resto (botão, colunas, marca, "already yours" desabilitado, `data-focus-ring`) é o do componente e o da [Grade](../FEAT-009-decide-a-table/ui-design.md#grade) da FEAT-009. Sem token nem componente novo. Sem escalação.
+- **Conformidade:** `subdecision`, `range-grid` (com o estado "already yours"), `text-input` com a Validação e o estado "error" (emenda D-ERR), `button-primary`, `button-secondary`, `effect-chip` e `source-badge`, como o `design.md` §4 os define. O `range-grid` aqui escolhe uma entidade, não uma faixa: cada botão traz o nome e o selo da opção, sem faixa, porque a vaga não é tabela; o resto (botão, colunas, marca, "already yours" desabilitado, `data-focus-ring`) é o do componente e o da [Grade](../FEAT-009-decide-a-table/ui-design.md#grade) da FEAT-009. Sem token nem componente novo. O `range-grid` de entidade é a variante do `design.md` §4 desde `ddb3340` ([escalação aplicada](#escalações-e-pendências)).
 
 ### grant-chips
 
@@ -471,12 +471,15 @@ Conferência do §7 do technical-design com os nomes finais: os seis pontos dele
 
 ## Escalações e pendências
 
-Nenhuma escalação para a ux-foundations nem para o detailed-design, e nenhuma pergunta aberta. Os dados do desenho vêm todos do §3 do technical-design; o "Also open" do Decide now, a frase do Roll all e a pílula do cabeçalho são derivados da visão.
+Uma escalação para a ux-foundations, da revisão do usuário de 2026-12-09 (decisão B: emendar o `design.md` antes da implementação, em vez de deixar para a FEAT-032), aplicada no mesmo dia (`ddb3340`), com a re-verificação desta feature. Nenhuma para o detailed-design e nenhuma pergunta aberta. Os dados do desenho vêm todos do §3 do technical-design; o "Also open" do Decide now, a frase do Roll all e a pílula do cabeçalho são derivados da visão.
+
+- **`range-grid` de entidade e controle do `subdecision`** (`design.md` §4):
+  - **O que faltava:** o §4 descrevia o `range-grid` só como grade de faixas, e o `subdecision` com "controle pequeno"; a subdecisão de idioma usa a grade para escolher uma entidade, com o nome e o selo da opção, sem faixa (C3).
+  - **Situação:** aplicada (`ddb3340`): a variante de entidade no `range-grid` e "o controle da vaga" no `subdecision`. Na mesma emenda, o §9 passa a dizer que a E10 da FEAT-009 aponta a FEAT-032 desde `f87fba9` (era nota sem emenda aqui). Re-verificadas a SCR-WEB-009 (language-open, language-decided, name-open, name-decided), que conforma sem mudança no desenho, e a SCR-WEB-010, que não usa a grade nem o `subdecision`.
 
 - **Para a T6** (além do §3.4): as vagas filhas de concessão saem da lista não-tabela do `TablesStep`; o `appliedTarget` devolve `null` na `choose-entity` com `of: 'language'`; o caso do `builder-dock.spec.ts` da grade de idiomas (C18); `overflow-wrap: anywhere` nos textos com nome digitado (bloco, lista, resumo, diálogo).
 - **Para a T7:** a medida a 320 px ([roll-all-grant](#roll-all-grant), notas responsivas), além do AC-13 e do AC-14.
 - **Para a FEAT-032:** tira o provisório das profissões; dá o regime e o texto da etapa com as vagas; o "already yours" e a grade das profissões reusam o desta feature.
 - **Notas, sem emenda:**
-  - O `design.md` §9 diz que o ui-design da FEAT-009 (E10) "ainda aponta a FEAT-012"; desde `f87fba9` ele aponta a FEAT-032. Só proveniência, sem efeito em tela; fica para a próxima emenda do `design.md`.
   - O "Decided." do rodapé e o "Or decide later: …" são os textos do Size e da `roll-effect`.
 - **RTM:** recebe este `ui-design.md` na Design ref das FRs que as telas daqui realizam: FR-STEP-015, 020, 021; FR-DEC-009, 010, 013, 023; FR-FLOW-009, 011; FR-CHG-003, 004, 005.
