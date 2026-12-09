@@ -262,6 +262,9 @@ function ColumnValue({ slot, nameOf }: { slot: SlotView | undefined; nameOf: (id
       const { increase, decrease } = slot.value as { increase: string; decrease: string }
       return <p className="typography-body">{`${nameOf(increase)} +1, ${nameOf(decrease)} −1`}</p>
     }
+    // O nome digitado de um idioma (FEAT-012 D7): o texto.
+    case 'name':
+      return <p className="typography-body">{slot.value}</p>
     default:
       return <p className="typography-body">{typeof slot.value === 'number' ? formatValue(slot.value) : String(slot.value)}</p>
   }

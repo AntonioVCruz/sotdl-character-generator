@@ -256,6 +256,9 @@ function isValid(slot: SlotView, value: DecisionValue): boolean {
     // O efeito com dado só tem Roll e Enter result (FR-STEP-014).
     case 'roll-effect':
       return false
+    // O nome de um idioma `typed` se dá pelo `write` (FEAT-012 D7).
+    case 'name':
+      return false
   }
 }
 

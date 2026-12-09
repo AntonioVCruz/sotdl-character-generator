@@ -339,3 +339,157 @@ describe('Story step with the core pack', () => {
     expect(done.openDecisions).toEqual([])
   })
 })
+
+describe('languages and result grants with the core pack (FEAT-012)', () => {
+  const STORY = 'step:story'
+  const BACKGROUND = 'ancestry=dwarf/background'
+  const LANGUAGE = `${BACKGROUND}=13/language`
+  const NAME = `${LANGUAGE}=secret-language/name`
+  const KEYS = ['hated-creature', 'age', 'build', 'appearance', 'background', 'personality'].map((grant) => `ancestry=dwarf/${grant}`)
+  const ENTRIES = ['1-2', '3', '3', '3-4', '13', '3']
+  const DWARF_BACKGROUND = { id: 'table:dwarf-background', name: 'Dwarf Background' }
+  const FROM_13 = { table: DWARF_BACKGROUND, entry: '13' }
+  const ORIGIN_13 = { kind: 'table', key: BACKGROUND, stepId: STORY, table: DWARF_BACKGROUND, entry: '13', slot: LANGUAGE }
+  const DWARF = { kind: 'ancestry', id: 'ancestry:dwarf', name: 'Dwarf' }
+  /** O Dwarf com as seis tabelas escolhidas (a Background pela `background`) e as decisões dadas. */
+  const story = (background = '13', more: CharacterDocument['decisions'] = {}): CharacterDocument => {
+    const document = character({ ancestry: 'ancestry:dwarf' })
+    KEYS.forEach((key, i) => {
+      document.decisions[key] = { mode: 'chosen', value: key === BACKGROUND ? background : ENTRIES[i], book: 'sotdl.core' }
+    })
+    Object.assign(document.decisions, more)
+    return document
+  }
+  const language = (id: string) => ({ [LANGUAGE]: { mode: 'chosen' as const, value: `language:${id}` } })
+  const slotAt = (view: ReturnType<typeof evaluate>, key: string) => view.slots.find((slot) => slot.key === key)
+  const storyOf = (view: ReturnType<typeof evaluate>) => view.steps.find((step) => step.id === STORY)
+
+  it('FR-DEC-010, FR-DEC-011, FR-DEC-013: Background 13 opens the language slot in Story, after the table, with the eight options and "already yours" (AC-3)', () => {
+    const view = evaluate(rules, story())
+    expect(view.slots.filter((slot) => slot.stepId === STORY).map((slot) => slot.key)).toEqual([...KEYS.slice(0, 5), LANGUAGE, KEYS[5]])
+    const slot = slotAt(view, LANGUAGE)
+    expect(slot).toMatchObject({
+      kind: 'choose-entity',
+      of: 'language',
+      stepId: STORY,
+      source: DWARF_BACKGROUND,
+      grant: 'language',
+      from: FROM_13,
+      decided: false,
+    })
+    expect(slot?.kind === 'choose-entity' && slot.options.map((option) => [option.name, option.owned ?? false, option.typed ?? false])).toEqual([
+      ['Common Tongue', true, false],
+      ['Dark Speech', false, false],
+      ['Dwarfish', true, false],
+      ['Elvish', false, false],
+      ['High Archaic', false, false],
+      ['Trollish', false, false],
+      ['Secret Language', false, true],
+      ['Dead Languages', false, true],
+    ])
+    expect(slot?.kind === 'choose-entity' && slot.options.every((option) => option.provenance.page === 10)).toBe(true)
+    expect(storyOf(view)).toMatchObject({ status: 'open', decided: 6, open: 1, total: 7 })
+    expect(view.openDecisions).toEqual([
+      { key: LANGUAGE, kind: 'choose-entity', stepId: STORY, source: DWARF_BACKGROUND, of: 'language', from: FROM_13 },
+    ])
+  })
+
+  it('FR-STEP-015, FR-STEP-020: with Elvish, Story is done and Elvish is gained with speak and the origin of Background 13, after the Dwarf languages (AC-3)', () => {
+    const view = evaluate(rules, story('13', language('elvish')))
+    expect(storyOf(view)).toMatchObject({ status: 'done', decided: 7, open: 0, total: 7 })
+    expect(view.openDecisions).toEqual([])
+    expect(view.summary.gained.languages).toEqual([
+      { id: 'language:common-tongue', name: 'Common Tongue', abilities: ['speak'], origins: [{ abilities: ['speak'], origin: DWARF }] },
+      { id: 'language:dwarfish', name: 'Dwarfish', abilities: ['speak', 'read', 'write'], origins: [{ abilities: ['speak', 'read', 'write'], origin: DWARF }] },
+      { id: 'language:elvish', name: 'Elvish', abilities: ['speak'], origins: [{ abilities: ['speak'], origin: ORIGIN_13 }] },
+    ])
+  })
+
+  it('FR-DEC-009, FR-STEP-020: Secret Language opens the name slot, open until named; named, it is gained with that name and typed (AC-4)', () => {
+    const open = evaluate(rules, story('13', language('secret-language')))
+    expect(slotAt(open, NAME)).toMatchObject({
+      kind: 'name',
+      grant: 'name',
+      stepId: STORY,
+      source: { id: 'language:secret-language', name: 'Secret Language' },
+      entity: { id: 'language:secret-language', name: 'Secret Language' },
+      from: FROM_13,
+      decided: false,
+    })
+    expect(open.openDecisions).toEqual([
+      {
+        key: NAME,
+        kind: 'name',
+        stepId: STORY,
+        source: { id: 'language:secret-language', name: 'Secret Language' },
+        entity: { id: 'language:secret-language', name: 'Secret Language' },
+        from: FROM_13,
+      },
+    ])
+    expect(storyOf(open)).toMatchObject({ decided: 7, open: 1, total: 8 })
+    expect(open.summary.gained.languages.map((gained) => gained.id)).toEqual(['language:common-tongue', 'language:dwarfish'])
+
+    const named = evaluate(rules, story('13', { ...language('secret-language'), [NAME]: { mode: 'written', text: "Thieves' Hand" } }))
+    expect(slotAt(named, NAME)).toMatchObject({ decided: true, value: "Thieves' Hand" })
+    expect(storyOf(named)).toMatchObject({ status: 'done', decided: 8, open: 0, total: 8 })
+    expect(named.summary.gained.languages[2]).toEqual({
+      id: 'language:secret-language',
+      name: "Thieves' Hand",
+      typed: true,
+      abilities: ['speak'],
+      origins: [{ abilities: ['speak'], origin: ORIGIN_13 }],
+    })
+    // Trocar o idioma faz a vaga do nome deixar de ser gerada; o nome fica suspenso (D40).
+    const switched = evaluate(rules, story('13', { ...language('elvish'), [NAME]: { mode: 'written', text: "Thieves' Hand" } }))
+    expect(slotAt(switched, NAME)).toBeUndefined()
+    expect(switched.setAside).toEqual([expect.objectContaining({ key: NAME, reason: 'not-generated', parent: LANGUAGE })])
+  })
+
+  it('FR-STEP-015, FR-CONT-008: Background 12 gains Artisan from Common Professions 3, with no new slot; the entry views carry the grants; a written Background grants nothing (AC-5)', () => {
+    const view = evaluate(rules, story('12'))
+    expect(view.summary.gained.professions).toEqual([
+      {
+        table: { id: 'table:common-professions', name: 'Common Professions' },
+        entry: '3',
+        name: 'Artisan',
+        origin: { kind: 'table', key: BACKGROUND, stepId: STORY, table: DWARF_BACKGROUND, entry: '12' },
+      },
+    ])
+    expect(view.slots.map((slot) => slot.key)).toEqual(evaluate(rules, story('2')).slots.map((slot) => slot.key))
+    const background = slotAt(view, BACKGROUND)
+    const entries = background?.kind === 'table' ? background.table.entries : []
+    expect(entries.find((entry) => entry.key === '12')?.grants).toEqual([
+      { id: 'profession', kind: 'profession', table: { id: 'table:common-professions', name: 'Common Professions' }, entry: '3', name: 'Artisan' },
+    ])
+    expect(entries.find((entry) => entry.key === '13')?.grants).toEqual([{ id: 'language', kind: 'language', slot: LANGUAGE }])
+    expect(entries.filter((entry) => entry.grants.length > 0).map((entry) => entry.key)).toEqual(['12', '13'])
+
+    const written = story('2', { [BACKGROUND]: { mode: 'written', text: 'Kept the forge of a dead uncle.', book: 'sotdl.core' } })
+    const writtenView = evaluate(rules, written)
+    expect(writtenView.summary.gained.professions).toEqual([])
+    expect(writtenView.slots.filter((slot) => slot.kind === 'choose-entity' && slot.of === 'language')).toEqual([])
+    expect(evaluate(rules, story('2')).summary.gained.professions).toEqual([])
+  })
+
+  it('FR-CHG-012, FR-CHG-019: a language id the current rules lack does not count, the slot reopens and the choice is set aside as invalid; "already yours" does not change validity (AC-6)', () => {
+    const gone = evaluate(rules, story('13', language('old-tongue')))
+    expect(slotAt(gone, LANGUAGE)).toMatchObject({ decided: false })
+    expect(gone.openDecisions.map((decision) => decision.key)).toEqual([LANGUAGE])
+    expect(gone.setAside).toEqual([expect.objectContaining({ key: LANGUAGE, index: 0, reason: 'invalid', parent: BACKGROUND })])
+
+    const owned = evaluate(rules, story('13', language('common-tongue')))
+    const slot = slotAt(owned, LANGUAGE)
+    expect(slot).toMatchObject({ decided: true, value: 'language:common-tongue' })
+    expect(slot?.kind === 'choose-entity' && slot.options.find((option) => option.id === 'language:common-tongue')?.owned).toBe(true)
+    expect(owned.setAside).toEqual([])
+    expect(owned.summary.gained.languages[0]).toEqual({
+      id: 'language:common-tongue',
+      name: 'Common Tongue',
+      abilities: ['speak'],
+      origins: [
+        { abilities: ['speak'], origin: DWARF },
+        { abilities: ['speak'], origin: ORIGIN_13 },
+      ],
+    })
+  })
+})

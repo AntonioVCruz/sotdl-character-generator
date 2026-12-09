@@ -209,12 +209,14 @@ test('FR-CHAR-006, FR-DEC-005, FR-DEC-007, FR-DEC-024, FR-CALC-010, NFR-REL-001:
 const WRITTEN = 'Raised by a caravan of tinkers.'
 const EMPTY_TEXT = "Write your result first. Spaces and line breaks alone don't count."
 const NOTHING_TO_ROLL = 'Every table in this step has a result.'
-/** Os dados das cinco tabelas que o Roll all rola (pacote do core, p.18 e 19). */
+/**
+ * Os dados das quatro tabelas que o Roll all rola (pacote do core, p.18 e 19). A Background é escolhida antes: sorteada em
+ * 13, abriria a vaga de idioma (FEAT-012 D15).
+ */
 const ROLLED_BY_ALL = [
   ['Dwarf Hatred', { count: 1, sides: 20 }],
   ['Dwarf Age', { count: 3, sides: 6 }],
   ['Dwarf Build', { count: 3, sides: 6 }],
-  ['Dwarf Background', { count: 1, sides: 20 }],
   ['Dwarf Personality', { count: 3, sides: 6 }],
 ] as const
 
@@ -226,7 +228,7 @@ async function writeAppearance(page: Page, text: string) {
   await card(page, 'Dwarf Appearance').getByRole('button', { name: 'Use this text', exact: true }).click()
 }
 
-test('FR-DEC-003, FR-DEC-021, FR-DEC-023, FR-DEC-016, FR-CHAR-006, NFR-REL-001: with Dwarf, an empty Write on the Dwarf Appearance is refused, a written text survives a reload, "Roll all undecided" decides the other five and the Home shows "Complete" (AC-12)', async ({
+test('FR-DEC-003, FR-DEC-021, FR-DEC-023, FR-DEC-016, FR-CHAR-006, NFR-REL-001: with Dwarf, an empty Write on the Dwarf Appearance is refused, a written text survives a reload, "Roll all undecided" decides the other four, with the Background chosen first, and the Home shows "Complete" (AC-12)', async ({
   page,
 }, testInfo) => {
   const csp = await watchCsp(page)
@@ -255,9 +257,14 @@ test('FR-DEC-003, FR-DEC-021, FR-DEC-023, FR-DEC-016, FR-CHAR-006, NFR-REL-001: 
   await expect(appearance.getByText(WRITTEN, { exact: true })).toBeVisible()
   await expect(modes(page, 'Dwarf Appearance').getByRole('radio', { name: 'Write', exact: true })).toBeChecked()
 
-  // UC-005 2d: "Roll all undecided · 5" rola as outras cinco, a Hatred incluída, cada uma no segmento Roll (roll-all-applied).
+  // FEAT-012 D15: a Background escolhida pela grade antes do Roll all (a entrada 2, sem efeito nem concessão).
+  await openChoose(page, 'Dwarf Background')
+  await grid(page, 'Dwarf Background').getByText('2', { exact: true }).click()
+  await checked(grid(page, 'Dwarf Background').getByRole('radio', { name: /^2 CORE p\.19$/ }))
+
+  // UC-005 2d: "Roll all undecided · 4" rola as outras quatro, a Hatred incluída, cada uma no segmento Roll (roll-all-applied).
   const main = page.getByRole('main')
-  await main.getByRole('button', { name: 'Roll all undecided · 5', exact: true }).click()
+  await main.getByRole('button', { name: 'Roll all undecided · 4', exact: true }).click()
   for (const [name, dice] of ROLLED_BY_ALL) {
     const result = await rolled(page, name, dice)
     if (name === 'Dwarf Age') expect(AGE_RANGES).toContain(result.entry)

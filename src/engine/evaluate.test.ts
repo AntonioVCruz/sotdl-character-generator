@@ -113,7 +113,7 @@ describe('evaluate: slot tree, step states and open decisions', () => {
 
   it('FR-FLOW-010: counts decided and open slots per step; the open root slot is an open decision', () => {
     expect(evaluate(rules, character()).openDecisions).toEqual([
-      { key: 'ancestry', kind: 'choose-entity', stepId: 'step:origin', source: null },
+      { key: 'ancestry', kind: 'choose-entity', stepId: 'step:origin', source: null, of: 'ancestry' },
     ])
     const view = evaluate(rules, character({ ancestry: 'ancestry:gnome', 'ancestry=gnome/stature': 1 }))
     expect(view.steps.map((step) => [step.decided, step.open, step.total])).toEqual([
@@ -1009,5 +1009,90 @@ describe('evaluate: written decision and Roll all undecided (FEAT-010)', () => {
     expect(rollAllKeys(view, 'step:story')).toEqual([])
     expect(rollAllKeys(evaluate(tableRules, tabled()), 'step:origin')).toEqual([])
     expect(rollAllKeys(evaluate(tableRules, tabled()), 'step:unknown')).toEqual([])
+  })
+})
+
+// Pacote fictício da FEAT-012: a entrada 4 da Past concede dois idiomas; um idioma com nome e dois de nome digitado.
+const tongueBook = (): Book => {
+  const base = tableBook({ ...pastEntries(), '4': { grants: { first: { kind: 'language' }, second: { kind: 'language' } } } })
+  const [component] = base.components
+  const languages: Book['components'][number]['items'] = [
+    { id: 'language:trade', name: 'Trade', page: 4 },
+    { id: 'language:cant', name: 'Cant', page: 4, typed: true },
+    { id: 'language:lost-tongue', name: 'Lost Tongue', page: 4, typed: true },
+  ]
+  return { ...base, components: [{ ...component, items: [...component.items, ...languages] }] }
+}
+const tongueRules = resolve([tongueBook()], ['test.book'])
+
+describe('evaluate: languages granted by an entry (FEAT-012)', () => {
+  const FIRST = `${PAST}=4/first`
+  const SECOND = `${PAST}=4/second`
+  const pick = (id: string): Decision => ({ mode: 'chosen', value: `language:${id}` })
+  const typedName = (text: string): Decision => ({ mode: 'written', text })
+  const nameKey = (slot: string, id: string) => `${slot}=${id}/name`
+  const past4 = (decisions: Record<string, Decision> = {}) => tabled({ [PAST]: chosen('4'), ...decisions })
+  const options = (view: CharacterView, key: string) => {
+    const slot = slotAt(view, key)
+    return slot?.kind === 'choose-entity' ? slot.options.map((option) => [option.id, option.owned ?? false]) : []
+  }
+  const origin = (slot: string) => ({ kind: 'table', key: PAST, stepId: 'step:story', table: { id: 'table:gnome-past', name: 'Gnome Past' }, entry: '4', slot })
+
+  it('FR-DEC-010, FR-DEC-013: two language grants open two slots after the table; "already yours" counts the other active slot, never the own slot nor a typed language (AC-4; D9)', () => {
+    const open = evaluate(tongueRules, past4())
+    expect(open.slots.filter((slot) => slot.stepId === 'step:story').map((slot) => slot.key)).toEqual([FOE, PAST, FIRST, SECOND, FATE])
+    const view = evaluate(tongueRules, past4({ [FIRST]: pick('trade'), [SECOND]: pick('cant') }))
+    expect(options(view, FIRST)).toEqual([
+      ['language:trade', false],
+      ['language:cant', false],
+      ['language:lost-tongue', false],
+    ])
+    expect(options(view, SECOND)).toEqual([
+      ['language:trade', true],
+      ['language:cant', false],
+      ['language:lost-tongue', false],
+    ])
+    // Os dois com Cant: nenhum `owned` num idioma `typed`.
+    const twice = evaluate(tongueRules, past4({ [FIRST]: pick('cant'), [SECOND]: pick('cant') }))
+    expect([...options(twice, FIRST), ...options(twice, SECOND)].filter(([, owned]) => owned)).toEqual([])
+    // Trocar a entrada faz as vagas deixarem de ser geradas.
+    expect(evaluate(tongueRules, tabled({ [PAST]: chosen('5-6'), [FIRST]: pick('trade') })).slots.map((slot) => slot.key)).not.toContain(FIRST)
+  })
+
+  it('FR-STEP-020, FR-DEC-009: typed languages join by id and trimmed name without case; two typed items with the same name stay apart (AC-4; D14)', () => {
+    const gained = (first: [string, string], second: [string, string]) =>
+      evaluate(
+        tongueRules,
+        past4({
+          [FIRST]: pick(first[0]),
+          [nameKey(FIRST, first[0])]: typedName(first[1]),
+          [SECOND]: pick(second[0]),
+          [nameKey(SECOND, second[0])]: typedName(second[1]),
+        }),
+      ).summary.gained.languages
+    expect(gained(['cant', "Thieves' Hand"], ['cant', 'Gutter Sign']).map((line) => [line.id, line.name, line.origins.length])).toEqual([
+      ['language:cant', "Thieves' Hand", 1],
+      ['language:cant', 'Gutter Sign', 1],
+    ])
+    expect(gained(['cant', "Thieves' Hand"], ['cant', "THIEVES' hand"])).toEqual([
+      {
+        id: 'language:cant',
+        name: "Thieves' Hand",
+        typed: true,
+        abilities: ['speak'],
+        origins: [
+          { abilities: ['speak'], origin: origin(FIRST) },
+          { abilities: ['speak'], origin: origin(SECOND) },
+        ],
+      },
+    ])
+    expect(gained(['cant', "Thieves' Hand"], ['lost-tongue', "Thieves' Hand"]).map((line) => [line.id, line.name])).toEqual([
+      ['language:cant', "Thieves' Hand"],
+      ['language:lost-tongue', "Thieves' Hand"],
+    ])
+    // Sem nome, o `typed` não entra; a vaga do nome é a pendência.
+    const unnamed = evaluate(tongueRules, past4({ [FIRST]: pick('cant'), [SECOND]: pick('trade') }))
+    expect(unnamed.summary.gained.languages.map((line) => line.id)).toEqual(['language:trade'])
+    expect(unnamed.openDecisions.map((decision) => decision.key)).toContain(nameKey(FIRST, 'cant'))
   })
 })

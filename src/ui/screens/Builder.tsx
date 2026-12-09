@@ -261,9 +261,11 @@ function BuilderReady({ session, snapshot, route }: {
 function appliedTarget(pending: PendingChange): HTMLElement | null {
   if (pending.kind === 'roll-all') return document.getElementById(ROLL_ALL_IDS.reason) ?? document.getElementById(ROLL_ALL_IDS.button)
   const { kind, key, impact } = pending
-  const slotKind = (impact.change?.from ?? impact.change?.to)?.kind
+  const changed = impact.change?.from ?? impact.change?.to
+  const slotKind = changed?.kind
   if (kind === 'clear') return document.getElementById(slotKind === 'attribute-shift' ? 'adjustment-title' : slotElementId(key))
-  if (slotKind === 'choose-entity') return document.getElementById('ancestry-detail-title')
+  // A vaga de idioma (FEAT-012 §3.4) não tem o detalhe da ancestralidade: a moldura usa o `opener`.
+  if (changed?.kind === 'choose-entity') return changed.of === 'ancestry' ? document.getElementById('ancestry-detail-title') : null
   if (kind === 'roll' || kind === 'enter' || kind === 'write') return document.getElementById(`${slotElementId(key)}-result`)
   return null
 }

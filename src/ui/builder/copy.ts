@@ -200,12 +200,15 @@ export const tablesIn = (count: number, step: string) => `${count} ${count === 1
 
 /** Título de uma pendência pelo `kind` da vaga. */
 export function decisionTitle(
-  decision: Pick<OpenDecision, 'kind' | 'target' | 'table' | 'dice'>,
+  decision: Pick<OpenDecision, 'kind' | 'target' | 'table' | 'dice' | 'of' | 'entity' | 'from'>,
   nameOf: (id: string) => string,
 ): string {
   switch (decision.kind) {
+    // Rótulo provisório do idioma (FEAT-012 T3); o final é do ui-design (T6).
     case 'choose-entity':
-      return 'Ancestry'
+      return decision.of === 'language' ? 'Language' : 'Ancestry'
+    case 'name':
+      return decision.entity?.name ?? 'Name'
     case 'choose-value':
       return decision.target ? nameOf(decision.target) : 'Choice'
     case 'attribute-increase':
@@ -283,6 +286,7 @@ function shortValue(slot: SlotView | undefined, nameOf: (id: string) => string):
   if (slot.kind === 'table') return slot.result ? (slot.result.mode === 'written' ? OWN_RESULT : rangeText(slot.result.entry)) : null
   if (slot.kind === 'roll-effect') return slot.result ? String(slot.result.total) : null
   if (slot.kind === 'choose-entity') return nameOf(String(slot.value))
+  if (slot.kind === 'name') return slot.value ?? null
   if (slot.kind === 'attribute-shift') return slot.value ? shiftText(nameOf(slot.value.increase), nameOf(slot.value.decrease)) : null
   return slot.value === undefined ? null : typeof slot.value === 'number' ? formatNumber(slot.value) : String(slot.value)
 }
@@ -308,7 +312,7 @@ export function impactWording(
     const noun = slot?.kind === 'table' || slot?.kind === 'roll-effect' ? 'result' : 'choice'
     return { title: `Undo your ${subject} ${noun}?`, keep: `Keep current ${noun}`, apply: 'Apply undo' }
   }
-  if (slot?.kind === 'choose-entity') {
+  if (slot?.kind === 'choose-entity' && slot.of === 'ancestry') {
     return { title: current === null ? changeTitle(subject, null, next) : `Switch from ${current} to ${next}?`, ...ANCESTRY_ACTIONS }
   }
   if (slot?.kind === 'table' || slot?.kind === 'roll-effect') {
@@ -386,6 +390,9 @@ export function partsOf(slot: SlotView, decision: Decision, nameOf: (id: string)
     }
     case 'choose-entity':
       return { title, value: nameOf(String((decision as Extract<Decision, { mode: 'chosen' }>).value)) }
+    // O nome digitado de um idioma (FEAT-012 D7): o texto.
+    case 'name':
+      return { title, value: decision.mode === 'written' ? decision.text : '' }
     default: {
       const value = (decision as Extract<Decision, { mode: 'chosen' }>).value
       return { title, value: typeof value === 'number' ? formatValue(value) : String(value) }
