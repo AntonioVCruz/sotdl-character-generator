@@ -2,7 +2,17 @@ import { CONTENT_VERSION, characterDocumentSchema, loadBookIndex, PackLoadError,
 import type { RandomSource } from '../dice'
 import { EngineError, type Rules } from '../engine'
 import { createIndexedDbRepository, createLastStepStore, openCharacterDatabase, type LastStepStore } from '../storage'
-import { byRecentEdit, createCharacterSession, createRulesLoader, readSummary, summarize, type CharacterSummary, type Repository } from './session'
+import {
+  byRecentEdit,
+  createCharacterSession,
+  createRulesLoader,
+  createSaveCounter,
+  readSummary,
+  summarize,
+  type CharacterSummary,
+  type PendingSaves,
+  type Repository,
+} from './session'
 
 export * from './session'
 
@@ -34,7 +44,11 @@ export function createApp({
   random,
 }: AppDeps) {
   const loadRules = createRulesLoader(packs)
+  const saves = createSaveCounter()
   return {
+    /** Gravações de sessão em andamento, só para leitura (FEAT-007 §3.2, D12): a casca avisa ao sair enquanto houver. */
+    pendingSaves: { subscribe: saves.subscribe, getSnapshot: saves.getSnapshot } satisfies PendingSaves,
+
     /** FR-CHAR-003, 004: os metadados, lidos com tolerância e ordenados; a falha de leitura é um resultado (FEAT-001 D4, D5). */
     async listCharacters(): Promise<ListResult> {
       let records: unknown[]
@@ -108,7 +122,7 @@ export function createApp({
     },
 
     /** Uma sessão por construtor aberto (technical-design §3.2). */
-    createSession: () => createCharacterSession({ repository, loadRules, now, lastStep, ...(random && { random }) }),
+    createSession: () => createCharacterSession({ repository, loadRules, now, lastStep, saveTracker: saves, ...(random && { random }) }),
   }
 }
 

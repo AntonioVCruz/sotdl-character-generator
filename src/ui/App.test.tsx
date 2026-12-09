@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, type App as AppInstance, type Repository } from '../app'
+import { createApp, type App as AppInstance, type CharacterSession, type Repository } from '../app'
 import { App } from './App'
 
 // Casca da interface (technical-design da FEAT-007, §3.4 e D12; ui-design, Builder frame, "Saída com gravação
@@ -84,8 +84,18 @@ function setup(options: { holdSave?: boolean; failSave?: boolean } = {}) {
   }
   const steps = new Map<string, string>()
   const lastStep = { get: (id: string) => steps.get(id), set: (id: string, slug: string) => void steps.set(id, slug), forget: () => undefined }
-  current.app = createApp({ repository, packs: { baseUrl: '/', fetch }, lastStep })
-  return { control, saved, settled }
+  const app = createApp({ repository, packs: { baseUrl: '/', fetch }, lastStep })
+  // As sessões que o construtor cria, para ler o snapshot delas (como no Builder.test.tsx).
+  const sessions: CharacterSession[] = []
+  current.app = {
+    ...app,
+    createSession: () => {
+      const session = app.createSession()
+      sessions.push(session)
+      return session
+    },
+  }
+  return { control, saved, settled, session: () => sessions.at(-1)! }
 }
 
 /** Um `beforeunload` disparado na janela, como o do navegador ao fechar a aba: devolve se a página pediu para ficar. */
@@ -113,6 +123,37 @@ describe('App shell: leaving with a pending save', () => {
     window.location.hash = '#/characters/c1/ancestry'
   })
   afterEach(cleanup)
+
+  // DEF-016, movidos do Builder.test.tsx pela emenda de 2026-12-09 (technical-design, D12, C7), com as mesmas asserções:
+  // o ouvinte saiu da moldura para a casca.
+  it('DEF-016 NFR-REL-001 FR-CHAR-009: while a decision is being saved, leaving the page asks for confirmation; once saved, it does not', async () => {
+    const { session, control, saved } = setup({ holdSave: true })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Troll' }))
+    expect(leave()).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Choose Troll' }))
+    // A escolha já está na tela, e a gravação está retida (D11): sair agora a perderia.
+    expect(screen.getByRole('radio', { name: 'Troll, your choice' })).toBeTruthy()
+    expect(saved).toEqual([])
+    expect(leave()).toBe(true)
+
+    control.release()
+    await vi.waitFor(() => expect(saved).toHaveLength(1))
+    await vi.waitFor(() => expect(session().getSnapshot()).toMatchObject({ save: 'saved' }))
+    await act(async () => {}) // a tela recebe o snapshot gravado
+    expect(leave()).toBe(false)
+  })
+
+  it('DEF-016 NFR-REL-001 FR-CHAR-010: after a failed save, leaving the page does not ask; the alert says what is lost', async () => {
+    const { session } = setup({ failSave: true })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Troll' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Choose Troll' }))
+    await screen.findByRole('alert')
+    expect(session().getSnapshot()).toMatchObject({ save: 'failed' })
+    expect(leave()).toBe(false)
+  })
 
   it.each([
     ['the Home, by the brand', 'SotDL Generator', 'My characters'],

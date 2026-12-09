@@ -108,6 +108,49 @@ export interface SessionDeps {
   lastStep?: LastStepStore
   /** Padrão: o `crypto` do navegador (ADR-009). Os testes injetam uma sequência fixa. */
   random?: RandomSource
+  /** Padrão: um que não faz nada; o `createApp` passa o contador dele (FEAT-007 §3.2, D12). */
+  saveTracker?: SaveTracker
+}
+
+/** Conta uma gravação de sessão (FEAT-007 §3.2, D12): `begin` ao começar; a função devolvida, uma vez, ao terminar. */
+export interface SaveTracker {
+  begin(): () => void
+}
+
+/** Gravações de sessão em andamento, lidas pela interface como store externo (ADR-006; FEAT-007 §3.2, D12). */
+export interface PendingSaves {
+  subscribe(listener: () => void): () => void
+  getSnapshot(): number
+}
+
+const NO_SAVE_TRACKER: SaveTracker = { begin: () => () => undefined }
+
+/** O contador de um `app`: soma no `begin`, subtrai no fim de cada gravação, com sucesso ou falha. */
+export function createSaveCounter(): SaveTracker & PendingSaves {
+  let count = 0
+  const listeners = new Set<() => void>()
+  const set = (next: number) => {
+    count = next
+    for (const listener of listeners) listener()
+  }
+  return {
+    begin() {
+      set(count + 1)
+      let ended = false
+      return () => {
+        if (ended) return
+        ended = true
+        set(count - 1)
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    getSnapshot: () => count,
+  }
 }
 
 /** Limite do texto de uma decisão escrita, pelo `length` da string (FEAT-010 D3), o mesmo do schema. */
@@ -293,6 +336,7 @@ export function createCharacterSession({
   now = () => new Date(),
   lastStep = NO_LAST_STEP,
   random = cryptoRandomSource,
+  saveTracker = NO_SAVE_TRACKER,
 }: SessionDeps) {
   let snapshot: Snapshot = { status: 'loading', id: '' }
   const listeners = new Set<() => void>()
@@ -310,10 +354,18 @@ export function createCharacterSession({
     if (snapshot.status !== 'ready') return Promise.resolve({ ok: false, reason: 'save-failed' })
     const { id, document, rules } = snapshot
     const mine = ++lastSave
-    const saved = saves.then(() => repository.save(document, summarize(document, rules))).then(
-      () => true,
-      () => false,
-    )
+    // D12: conta desde a entrada na fila até o fim desta gravação, com sucesso ou falha, antes do snapshot.
+    const end = saveTracker.begin()
+    const saved = saves
+      .then(() => repository.save(document, summarize(document, rules)))
+      .then(
+        () => true,
+        () => false,
+      )
+      .then((ok) => {
+        end()
+        return ok
+      })
     saves = saved
     return saved.then((ok): DecideResult => {
       if (mine === lastSave && snapshot.status === 'ready' && snapshot.id === id) set({ ...snapshot, save: ok ? 'saved' : 'failed' })
