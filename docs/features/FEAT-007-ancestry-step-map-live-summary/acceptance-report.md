@@ -7,6 +7,7 @@
 > Re-verificação: Accepted · 2026-11-13 · DEF-003, DEF-004 e DEF-005, com o DEF-006 aberto (ver a seção no fim)
 > Re-verificação: Accepted · 2026-11-14 · DEF-006 (ver a seção no fim)
 > Re-verificação: Accepted · 2026-11-15 · DEF-011 e DEF-012 (ver a seção no fim)
+> Re-verificação: Accepted · 2026-12-08 · DEF-016 e DEF-018, com o DEF-022 aberto (ver a seção no fim)
 
 ## Veredito
 
@@ -265,5 +266,75 @@ O código (`Builder.tsx`, `SaveAlert`) segue isso: o spinner com `retrying` e, d
 
 **Achados.** Rework: nenhum. Defeito de design: nenhum. Menores:
 1. **Sem guarda automatizada para a falha da nova tentativa** (o foco não se move; o rótulo é anunciado só com o foco no botão). O teste do DEF-011 confere o alerta e o botão depois da falha, mas não o foco nem o anúncio. O comportamento foi observado direto, 21/21 na Ancestry e na Attributes. **Para:** feature-implementation, se o usuário quiser a guarda. Sem bloqueio.
+
+**RTM.** Sem mudança.
+
+## Re-verificação de 2026-12-08: DEF-016 e DEF-018
+
+> Veredito: Accepted, com o DEF-022 aberto · Estado auditado: `b5b503a` (código do construtor de `a52bc68`) · Padrão: technical-design.md §6, sem mudança; ui-design.md emendado em `8c1ed85` (Builder frame, "Saída com gravação pendente"; Textos, `save: 'failed'`)
+
+**Veredito.** Aceita de novo. As duas correções (`docs/defects.md`) atendem a emenda do ui-design:
+- enquanto a decisão grava, fechar ou recarregar a página pede a confirmação do navegador, em todos os caminhos que gravam e nos 5 projetos;
+- com `failed`, não pede;
+- o save-failed diz que a escolha se perde ao sair da tela ou fechar a página.
+
+Cada teste vermelho falha sem a correção e passa com ela, 3 de 3. Todas as suítes passaram nesta execução, sem retry. Um achado novo, o DEF-022, é uma variante do DEF-016 fora do sintoma registrado: com a gravação pendente, sair do construtor pelo app e fechar a aba perde a decisão sem aviso. Ficou registrado e aberto, sem correção.
+
+**Padrão.** Os 13 critérios da §6 continuam valendo. A manutenção toca o AC-12 (FR-CHAR-010) e a NFR-REL-001, com a FR-CHAR-009. A emenda define:
+- enquanto `snapshot.save` é `'saving'`, a moldura registra um ouvinte de `beforeunload` que pede a confirmação do navegador, sem texto próprio e sem mudança visual; com `'saved'` ou `'failed'`, ele sai;
+- com `'failed'`, nenhum aviso ao sair: o alerta já diz o que se perde;
+- limites aceitos: no celular, o evento não é confiável; o navegador só pergunta depois de uma ativação do usuário; o aviso não protege a navegação dentro do app;
+- o texto do save-failed: "Your last choice wasn't saved. It's still on screen, but it will be lost if you leave this screen or close the page."
+
+O código segue isso: um efeito sobre `snapshot.save` no `BuilderReady` (`Builder.tsx:108`) e o `SAVE_FAILED` do `copy.ts`.
+
+**Mudanças de teste auditadas** (`2dc46db..b5b503a`, desta feature: `src/ui/screens/Builder.test.tsx` e `e2e/leave-while-saving.spec.ts`): 48 e 113 linhas acrescentadas, nenhuma removida. Nenhum skip, `.only`, retry, timeout aumentado nem mudança de configuração (`playwright.config.ts`, `vite.config.ts` e `package.json` fora do diff).
+
+| Mudança | Commit | Classe | Auditoria |
+| :-- | :-- | :-- | :-- |
+| `Builder.test.tsx`, DEF-016 com `holdSave` | `492cb51` | teste novo, montagem determinística | Fiel à emenda: antes do "Choose", sem pedido; com a escolha na tela e a gravação retida, o `beforeunload` é cancelado; depois do `saved` e de a tela receber o snapshot, sem pedido. Dispara o evento na janela do jsdom: prova o ouvinte, não o diálogo do navegador, que o E2E prova. |
+| `Builder.test.tsx`, DEF-016 com `failSave` | `492cb51` | teste novo, guarda | Fiel a "com `'failed'`, não há aviso". Passa sem a correção, como devia: guarda contra um ouvinte que ficasse com `failed`. |
+| `Builder.test.tsx`, DEF-018 | `495d53b` | teste novo | Confere o texto inteiro do parágrafo do alerta, igual ao de Textos. |
+| `leave-while-saving.spec.ts`, gravação retida | `492cb51` | teste novo, montagem determinística (C15: só a gravação do personagem retida) | Fiel: o diálogo é `beforeunload`, a página fica aberta, a gravação termina ao liberar (revisão 2, uma entrada no log, Dwarf) e o Dwarf está lá ao reabrir. |
+| `leave-while-saving.spec.ts`, controle sem gravação pendente | `492cb51` | teste novo, guarda | Fiel; a espera está discutida abaixo. |
+
+**Controle do E2E sem gravação pendente.** O controle espera o documento gravado, lido por outra página, e então fecha a aba. Esse commit é anterior ao `save: 'saved'`: a página ainda recebe o fim da transação, roda o `persist` e só depois o React tira o ouvinte. Entre os dois há uma janela de microtarefas e de um commit do React. Na teoria, se a outra página visse o commit e o Playwright fechasse a aba dentro dela, o controle pegaria o diálogo. Na prática, a janela fica escondida: entre "Choose Dwarf" e a primeira leitura, o teste abre uma página nova e carrega o app nela (`other.goto('#/about')`), o que leva muito mais que a gravação natural, de cerca de 10 ms. Por isso o `--repeat-each=10` não mostra a janela: 50 de 50 controles fecharam sem diálogo. A espera garante o que o controle quer, uma gravação que já não está pendente. Ela só falharia com uma gravação mais lenta que o carregamento da outra página, e nesse caso o controle ficaria vermelho, sem afrouxar.
+
+**Vermelhos conferidos** (produção trocada só no disco, restaurada com `git checkout` depois de cada rodada; cada linha, 3 vezes):
+
+| Teste | Comando | Sem a correção | Com a correção (`HEAD`) |
+| :-- | :-- | :-- | :-- |
+| DEF-016, unidade | `npx vitest run src/ui/screens/Builder.test.tsx -t "DEF-016"` | `Builder.tsx` de `2dc46db`: 3/3 vermelhos no caso da gravação retida ("expected false to be true": o `beforeunload` não é cancelado); o caso do `failSave` passa | 3/3 verdes (2 passed) |
+| DEF-016, E2E | `npx playwright test e2e/leave-while-saving.spec.ts --retries=0 --workers=1`, build do `webServer` | `Builder.tsx` de `2dc46db`: nas 3 rodadas, o caso retido falha nos 5 projetos (`Expected: "beforeunload"`, `Received: "closed"`), e o controle passa nos 5 | 3/3 rodadas com 10 passed |
+| DEF-018 | `npx vitest run src/ui/screens/Builder.test.tsx -t "DEF-018"` | `copy.ts` de `2dc46db`: 3/3 vermelhos, `Received: "…but it will be lost if you close this page."` | 3/3 verdes |
+
+**Execução independente** (do zero, porta 4173 livre antes; Windows 11, Node 22.15.0, Playwright 1.65.0):
+- `npm ci`, `typecheck`, `lint`, `packs:check` ("2 file(s) valid; no ids or slot keys removed since HEAD") e `build` verdes;
+- `npm test` 3 vezes: 402 testes em 21 arquivos, 3/3 verdes;
+- `npx playwright test --retries=0 --workers=1` (1 worker): 214 passaram, 51 pulados, 0 falhas, 0 instáveis, em 9,9 min. Por projeto: chromium 38 e 15 pulados, firefox 36 e 17, webkit 36 e 17, mobile-chrome 53 e 0, mobile-safari 51 e 2;
+- `npx playwright test e2e/leave-while-saving.spec.ts --retries=0 --workers=1 --repeat-each=10` (1 worker): 100 passaram, 20 por projeto, em 4,9 min.
+
+**Verificação direta.** Sonda Playwright fora do repositório (descartada), contra um build de `b5b503a` e, para provar que discrimina, contra um build com a produção de `2dc46db` (os quatro arquivos que a manutenção corrigiu). Os dois foram servidos por `vite preview`, nos 5 projetos do `playwright.config.ts`, uma rodada por projeto. A gravação retida é a do E2E: uma transação `readwrite` sobre `characters`, mantida noutra página do mesmo contexto até a sonda liberá-la. A falha de gravação vem de um script de inicialização que faz o próximo `put` em `characters` lançar.
+
+| Sequência | HEAD (5 projetos) | Código anterior (5 projetos) |
+| :-- | :-- | :-- |
+| "Choose Dwarf" retido; fechar a aba | diálogo `beforeunload`; recusado, a gravação termina ao liberar (revisão 2) | fecha sem diálogo; revisão 1 |
+| Apply da Attributes (Intellect +1, Strength −1) retido | diálogo; revisão 3, com o ajuste | fecha; revisão 2, sem o ajuste |
+| Uma rolagem na Story (Dwarf Age, "Roll 3d6") retida | diálogo; revisão 3 | fecha; revisão 2 |
+| "Roll all undecided" na Story retido | diálogo; revisão 3, com as seis tabelas | fecha; revisão 2 |
+| Apply do diálogo de impacto (Dwarf com Background 1 → Human) retido | diálogo; revisão 4, Human | fecha; revisão 3, Dwarf |
+| "Try again" do save-failed com a nova tentativa retida (botão em `aria-disabled`) | diálogo; revisão 2 | fecha; revisão 1 |
+| `reload` com a gravação retida | diálogo `beforeunload`; recusado, a página fica, e a gravação termina (revisão 2) | recarrega sem diálogo; revisão 1 |
+| Com `failed`, fechar | fecha sem diálogo; revisão 1 (a escolha se perde, como o alerta diz) | o mesmo |
+| Com a gravação retida, sair pelo app (a marca no desktop, "Back to My characters" no celular) e liberar | a Home fica em loading enquanto a gravação está retida (a leitura da lista espera a transação), sem cartão; ao liberar, a gravação termina (revisão 2), o cartão mostra "Dwarf · Level 0", "Creating · 6 open", e "Continue" abre a Ancestry com o Dwarf escolhido | o mesmo |
+| Com a gravação retida, sair pelo app e fechar a aba na Home | fecha sem diálogo; revisão 1, sem ancestralidade: **DEF-022** | o mesmo |
+| DEF-018: o alerta a 320 × 700 | a frase nova inteira; `scrollWidth` 320, igual ao `clientWidth`; o alerta e os filhos de 16 a 304 px pelo `getBoundingClientRect` (C17); nenhum elemento visível fora de 0 a 320 px (só o anunciador visualmente oculto do React Aria, `[data-live-announcer]`, de −1 a 0 px) | a frase antiga ("…if you close this page."), com a mesma geometria |
+
+- **A sessão segue gravando fora do construtor**, como o ui-design diz: ao sair pelo app com a gravação retida e liberar depois, a escolha fica gravada, e "Continue" a mostra.
+- **Celular:** os projetos mobile-chrome e mobile-safari do Playwright emulam o celular num motor de desktop. O diálogo emitido ali não prova o celular real, onde o ui-design já registra que o evento não é confiável.
+- Na construção da sonda houve dois erros, corrigidos antes da rodada que vale. No Firefox, uma leitura do documento na página que mantinha a transação ficava presa atrás dela. E o filtro de geometria contava o anunciador visualmente oculto.
+
+**Achados.** Rework: nenhum. Defeito de design nos DEF-016 e DEF-018: nenhum. Novo, em `docs/defects.md`:
+1. **DEF-022** (NFR-REL-001, FR-CHAR-009), variante do DEF-016. Com a gravação pendente, sair do construtor pelo app e fechar a aba na Home não pede confirmação, e a decisão se perde: 5 de 5 projetos, também com o código anterior. O ouvinte é um efeito da moldura e sai com ela. O limite do ui-design ("a sessão segue gravando enquanto o app está aberto, e só a falha perde a escolha") não cobre a aba fechada depois de sair. O DEF-016 como registrado (fechar com o construtor na tela) está corrigido. **Para:** a rota de manutenção do `sdlc-orchestrator`, começando pela emenda do ui-design da FEAT-007.
 
 **RTM.** Sem mudança.
