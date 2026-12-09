@@ -4,6 +4,7 @@
 > Padrão: technical-design.md §3, §6 e §7 @ `e297f60`, ui-design.md @ `b42f799` · Fontes: srs.md, use-cases.md (UC-001 1a), design-manifest.json (SCR-WEB-001), implementation-plan.md §6
 > Estado auditado: `1806a9d` (código de `cf813de`, mais as correções de teste abaixo)
 > Re-verificação: Accepted · 2026-11-15 · DEF-010, com o M1 resolvido pela E7 (ver a seção no fim)
+> Re-verificação: Accepted · 2026-12-08 · DEF-019 e DEF-020 (ver a seção no fim)
 
 ## Veredito
 
@@ -153,5 +154,62 @@ Test ref acrescentado com `features/FEAT-001-home/acceptance-report.md`:
 Na construção da sonda houve um erro de medida, corrigido antes da rodada que vale: o `getBoundingClientRect` de um quadrado de 16 px em rotação dá até 22,6 px (16 √2). A medida que vale é a largura e a altura computadas.
 
 **Achados.** Rework: nenhum. Defeito de design: nenhum. Menores: nenhum novo; o M1 está resolvido (acima).
+
+**RTM.** Sem mudança.
+
+## Re-verificação de 2026-12-08: DEF-019 e DEF-020
+
+> Veredito: Accepted · Estado auditado: `b5b503a` (código da Home de `02ab9d9` e do repositório de `12a2c6a`) · Padrão: technical-design.md §6, sem mudança; ui-design.md, sem mudança (New character, error, create-failed)
+
+**Veredito.** Aceita de novo. As duas correções (`docs/defects.md`) fazem o que o ui-design e a §6 já diziam:
+- quem sai da Home durante a criação não é levado ao construtor quando ela termina, e o personagem fica gravado;
+- depois de uma abertura rejeitada do IndexedDB, "New character" funciona sem recarregar, e a lista volta a ser lida.
+
+O DEF-020 é do esqueleto técnico (`src/storage`), mas a falha visível é a da Home; a re-verificação dele fica aqui. Cada teste vermelho falha sem a correção e passa com ela, 3 de 3. Todas as suítes passaram nesta execução, sem retry. Nenhum defeito novo. Um ponto fica para decisão do usuário (abaixo).
+
+**Padrão.** Os 17 critérios da §6 continuam valendo. A manutenção toca:
+- o AC-13 (FR-CHAR-001): "New character" grava, e a navegação ao construtor é a continuação da Home na tela (C2);
+- o AC-12 (FR-HELP-005): com a leitura da lista falhando, "New character" continua disponível, e agora funciona;
+- a FR-CHAR-010 e a FR-CHAR-009 pelo repositório: uma abertura rejeitada não fica guardada.
+
+**Mudanças de teste auditadas** (`2dc46db..b5b503a`: `src/ui/screens/Home.test.tsx` e `src/storage/index.test.ts`): 44 e 36 linhas acrescentadas, nenhuma removida. Nenhum skip, `.only`, retry, timeout aumentado nem mudança de configuração.
+
+| Mudança | Commit | Classe | Auditoria |
+| :-- | :-- | :-- | :-- |
+| `Home.test.tsx`, DEF-019, Home desmontada | `2feeaec` | teste novo, montagem determinística (`createCharacter` retido) | A asserção da rota ("#/about" depois da criação) é fiel e discrimina. A asserção seguinte ("de volta à Home, o personagem está na lista") não discrimina nada: a lista vem do `store` que o próprio mock preenche no `finish()`, e não do `createCharacter` real. Ela passa com qualquer Home que mostre a lista recebida. Não foi reforçada: gravar o personagem fora da Home é do `app` e do `storage`, que o teste da Home substitui, e nenhuma asserção do `Home.test.tsx` o alcança. A verificação direta abaixo o confere no navegador, nos 5 projetos e contra o código anterior. A asserção fica como está: não é falsa, só não prova o que o comentário sugere. |
+| `Home.test.tsx`, DEF-019, Home na tela | `2feeaec` | teste novo, guarda | Fiel: com a Home na tela, a criação leva ao construtor. Passa sem a correção, como devia: guarda contra uma correção que deixasse de navegar sempre. |
+| `index.test.ts`, DEF-020, abertura rejeitada | `9a92607` | teste novo, montagem determinística (fábrica que conta as aberturas) | Fiel: duas operações sobre a mesma abertura rejeitada falham com uma tentativa só; a operação seguinte abre de novo e grava, e a lista a lê. |
+| `index.test.ts`, DEF-020, compartilhamento | `9a92607` | teste novo, guarda | Fiel: operações simultâneas compartilham a abertura em andamento, e a conexão aberta é reusada. Guarda contra uma correção que abrisse a cada operação. |
+
+**Vermelhos conferidos** (produção trocada só no disco, restaurada com `git checkout` depois de cada rodada; cada linha, 3 vezes):
+
+| Teste | Comando | Sem a correção (`2dc46db`) | Com a correção (`HEAD`) |
+| :-- | :-- | :-- | :-- |
+| DEF-019 | `npx vitest run src/ui/screens/Home.test.tsx -t "DEF-019"` | `Home.tsx`: 3/3 vermelhos no caso da Home desmontada ("expected '#/characters/c9' to be '#/about'"); o caso da Home na tela passa | 3/3 verdes (2 passed) |
+| DEF-020 | `npx vitest run src/storage/index.test.ts -t "DEF-020"` | `src/storage/index.ts`: 3/3 vermelhos no caso da abertura rejeitada ("UnknownError: transient" no `save` seguinte, o erro guardado); o do compartilhamento passa | 3/3 verdes (2 passed) |
+
+**Execução independente.** A mesma da re-verificação da FEAT-007 desta data (do zero, sem retry; Windows 11, Node 22.15.0, Playwright 1.65.0):
+- `npm ci`, `typecheck`, `lint`, `packs:check` e `build` verdes;
+- `npm test` 3 vezes: 402 testes em 21 arquivos, 3/3 verdes;
+- `npx playwright test --retries=0 --workers=1` (1 worker): 214 passaram, 51 pulados, 0 falhas, 0 instáveis.
+
+A Lighthouse não foi rodada: a Home só ganhou uma ref de montagem, sem mudança na pintura.
+
+**Verificação direta.** A mesma sonda da re-verificação da FEAT-007 desta data, fora do repositório e descartada, contra um build de `b5b503a` e contra um build com a produção de `2dc46db`, servidos por `vite preview`. Esperas retidas: o `packs/index.json` por `page.route` na primeira criação da página (DEF-019); e, no DEF-020, a primeira chamada a `indexedDB.open` rejeitada por um script de inicialização, que aborta a transação de criação do banco.
+
+| Sequência | HEAD | Código anterior |
+| :-- | :-- | :-- |
+| DEF-019, 5 projetos: "New character" com o `packs/index.json` retido (botão em `aria-disabled`), About (rodapé no desktop, menu "···" no celular), liberar | a criação grava (1 personagem), e a rota fica em `#/about`. De volta à Home pela marca, um cartão; "Continue" abre a Ancestry | a rota vai a `#/characters/<id>` |
+| DEF-019, 5 projetos: o mesmo com a Home na tela | o construtor, na Ancestry | o mesmo |
+| DEF-019, 5 projetos: About e de volta à Home **antes** de liberar | a rota fica em `#/`; a Home nova mostra "No characters yet", sem cartão, com "New character" habilitado, embora o personagem já esteja gravado | a rota vai ao construtor |
+| DEF-020, chromium, firefox e webkit: a primeira abertura rejeitada | a Home mostra o alerta da lista. "New character", sem recarregar, abre o construtor (segunda abertura). De volta à Home pela marca, a lista com 1 cartão | "New character" mostra o create-failed ("Your browser did not save the new character, so it was not created. Try again.") e falha de novo na segunda tentativa. Depois do About e da Home, a lista continua no alerta. Uma abertura só no total: a promessa rejeitada fica guardada até recarregar |
+
+- A Home não oferece "Try again" na falha da lista (ui-design, error: "Sem botão de recarregar"); o caminho de nova tentativa é o próprio "New character" (AC-12).
+- Na construção da sonda houve um erro, corrigido antes da rodada que vale: no caso da volta à Home, com o código anterior, a leitura do botão "New character" esperava por um botão que já não existia, porque a rota tinha ido ao construtor.
+
+**Ponto para o usuário: voltar à Home antes de a criação terminar.** Quem aciona "New character", sai e volta à Home antes de a criação terminar vê uma Home nova, montada antes da gravação. Ela mostra o estado vazio e "New character" habilitado, embora o personagem acabe gravado. A pessoa pode criar outro achando que o primeiro não existe. O cartão só aparece numa nova montagem da Home (outra navegação ou recarregar). O ui-design da FEAT-001 não fala nisso: New character, create-failed e loading tratam só da Home que acionou a criação. O DEF-019 registrou só a navegação, e ela está corrigida. Não é registrado como defeito: fica para decisão do usuário.
+
+**Achados.** Rework: nenhum. Defeito de design: nenhum. Menores:
+1. **A asserção da lista no teste do DEF-019 não discrimina** (ver a tabela acima). Sem correção; a verificação direta cobre o comportamento. Sem bloqueio.
 
 **RTM.** Sem mudança.
