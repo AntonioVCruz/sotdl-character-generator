@@ -155,6 +155,8 @@ export function createSaveCounter(): SaveTracker & PendingSaves {
 
 /** Limite do texto de uma decisão escrita, pelo `length` da string (FEAT-010 D3), o mesmo do schema. */
 const WRITTEN_MAX = 2000
+/** Limite do nome de um idioma `typed`, pelo `length` da string aparada (FEAT-012 D7), o mesmo do campo da tela. */
+const NAME_MAX = 100
 
 const NO_LAST_STEP: LastStepStore = { get: () => undefined, set: () => undefined, forget: () => undefined }
 
@@ -307,6 +309,9 @@ function logDraft(rules: Rules, slot: SlotView, decision: Decision): LogDraft {
         ...roll(slot.table.dice),
       }
     }
+    // O nome de um idioma `typed` (FEAT-012 §3.3): o idioma, a procedência dele e o texto, sem rolagem.
+    case 'name':
+      return { ...base, subject: slot.entity, source: sourceOf(declaring!), result: { text: (decision as Extract<Decision, { mode: 'written' }>).text } }
     case 'roll-effect':
       return {
         ...base,
@@ -617,6 +622,8 @@ export function createCharacterSession({
      * pipeline comum. O texto é aparado nas pontas e guardado como foi digitado; vazio dá `empty-text`, e mais de 2.000
      * caracteres, `invalid-value` (D3). Com o mesmo texto da ativa escrita, `ok` sem gravar (D5). Leva o livro da versão
      * vigente e o contador da prévia (FEAT-011 D5). O comando não confere se o Write está em `modes` (D4).
+     * Na vaga `name` (FEAT-012 §3.3, D7), o nome de um idioma `typed`: até 100 caracteres, sem livro nem contador; a vaga
+     * não tem filhas, então nunca abre o diálogo.
      */
     async write(key: string, text: string): Promise<DecideResult> {
       const refused = blocked()
@@ -625,9 +632,14 @@ export function createCharacterSession({
       const slot = liveSlot(key)
       if (!slot) return { ok: false, reason: 'unknown-slot' }
       // A `roll-effect` só tem Roll e Enter result (FR-STEP-014).
-      if (slot.kind !== 'table') return { ok: false, reason: 'invalid-value' }
+      if (slot.kind !== 'table' && slot.kind !== 'name') return { ok: false, reason: 'invalid-value' }
       const trimmed = text.trim()
       if (trimmed === '') return { ok: false, reason: 'empty-text' }
+      if (slot.kind === 'name') {
+        if (trimmed.length > NAME_MAX) return { ok: false, reason: 'invalid-value' }
+        if (slot.decided && slot.value === trimmed) return { ok: true }
+        return record(before, slot, 'write', { mode: 'written', text: trimmed })
+      }
       if (trimmed.length > WRITTEN_MAX) return { ok: false, reason: 'invalid-value' }
       if (slot.decided && slot.result?.mode === 'written' && slot.result.text === trimmed) return { ok: true }
       const rolls = priorRolls(before, slot)

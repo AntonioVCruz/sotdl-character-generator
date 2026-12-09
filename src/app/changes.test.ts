@@ -357,4 +357,24 @@ describe('the Roll all undecided candidate (FEAT-010 §3.2)', () => {
     expect(shapes(result.entries)).toEqual([{ id: 5, kind: 'decision', slot: PAST }])
     expect(settle(rules, result.document).document).toBe(result.document)
   })
+
+  it('FR-DEC-023, FR-CHG-011: the cause of a mark is the deepest rolled ancestor; a mark with no rolled ancestor, in a document not settled, throws with its key (FEAT-012 AC-10, D13)', () => {
+    // Não assentado: a Foe está ativa e marcada, fora das vagas roladas; rolar a Past a restauraria sem causa.
+    const unsettled = character({ [ANCESTRY]: entity('ancestry:gnome', 1), [FOE]: marked(entry('1-20', 2)) }, undefined, logOf([1, ANCESTRY], [2, FOE]))
+    expect(() => rollAllChange(rules, unsettled, [rolledIn(unsettled, PAST, rolledEntry('5-16', [3, 3, 3]))], AT)).toThrow(FOE)
+
+    // A Madness guardada e marcada sob duas vagas roladas, a ancestralidade (primeira) e a Past (mais funda): a causa é a Past.
+    const open = character({ [MADNESS]: marked(madness(4)) }, undefined, logOf([4, MADNESS]))
+    const past = slotOf(character({ [ANCESTRY]: entity('ancestry:gnome') }), PAST)
+    const rolled = [
+      { slot: slotOf(open, ANCESTRY), decision: entity('ancestry:gnome'), draft: draft(ANCESTRY, 'ancestry:gnome') },
+      { slot: past, decision: rolledEntry('17', [6, 6, 5]), draft: draft(PAST, '17') },
+    ]
+    const result = rollAllChange(rules, open, rolled, AT)
+    expect(shapes(result.entries)).toEqual([
+      { id: 5, kind: 'decision', slot: ANCESTRY },
+      { id: 6, kind: 'decision', slot: PAST },
+      { id: 7, kind: 'restored', slot: MADNESS, ref: 4, cause: { entry: 6 } },
+    ])
+  })
 })

@@ -1971,3 +1971,226 @@ describe('character session: Roll all undecided (FEAT-010)', () => {
     expect(madness(session)).toBe(4)
   })
 })
+const D_LANGUAGE = `${D_BACKGROUND}=13/language`
+const D_NAME = `${D_LANGUAGE}=secret-language/name`
+const NAMED = "Thieves' Hand"
+const DWARF_BACKGROUND = { id: 'table:dwarf-background', name: 'Dwarf Background' }
+const SECRET_LANGUAGE = { id: 'language:secret-language', name: 'Secret Language' }
+const storyOf = (session: Awaited<ReturnType<typeof opened>>['session']) => ready(session).view.steps.find((step) => step.id === STORY)!
+
+/** Dwarf do core com a Background 13 escolhida (entradas 1 e 2 do log), com sorteio fixo. */
+async function background13(random = sequence([])) {
+  const story = await dwarfStory(random)
+  await story.session.decide(D_BACKGROUND, '13')
+  vi.mocked(story.repository.save).mockClear()
+  return story
+}
+
+describe('character session: languages granted by a result (FEAT-012)', () => {
+  it('FR-DEC-010, FR-LOG-001, NFR-REL-001: choosing the language records chosen with logged and the choose-entity entry; the same value saves nothing; the view changes before the save (AC-7)', async () => {
+    const { session, docs, repository } = await background13()
+    const release = holdNextSave(repository)
+    const choosing = session.decide(D_LANGUAGE, 'language:elvish')
+    expect(ready(session).save).toBe('saving')
+    expect(slotIn(session, D_LANGUAGE)).toMatchObject({ decided: true, value: 'language:elvish' })
+    release()
+    await expect(choosing).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[D_LANGUAGE]).toEqual({ mode: 'chosen', value: 'language:elvish', logged: 3 })
+    expect(saved.log[2]).toEqual({
+      id: 3,
+      at: AT,
+      kind: 'decision',
+      slot: D_LANGUAGE,
+      slotKind: 'choose-entity',
+      step: { id: STORY, name: 'Story' },
+      origin: DWARF_BACKGROUND,
+      mode: 'chosen',
+      subject: null,
+      source: { book: CORE, abbr: 'CORE', page: 10 },
+      result: { entity: { id: 'language:elvish', name: 'Elvish' } },
+    })
+    vi.mocked(repository.save).mockClear()
+    await expect(session.decide(D_LANGUAGE, 'language:elvish')).resolves.toEqual({ ok: true })
+    await expect(session.decide(D_LANGUAGE, 'language:old-tongue')).resolves.toEqual(invalidValue)
+    expect(repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-009, FR-DEC-021: naming refuses in order: change-pending, unknown-slot, invalid-value off a table or name slot, empty-text, more than 100 after the trim; nothing is saved (AC-7)', async () => {
+    const { session, repository } = await background13()
+    await session.decide(D_LANGUAGE, 'language:secret-language')
+    vi.mocked(repository.save).mockClear()
+    const before = ready(session)
+    await expect(session.write(`${D_LANGUAGE}=secret-language/nowhere`, NAMED)).resolves.toEqual({ ok: false, reason: 'unknown-slot' })
+    await expect(session.write(D_LANGUAGE, NAMED)).resolves.toEqual(invalidValue)
+    for (const text of ['', '   ', '\n\t ']) await expect(session.write(D_NAME, text)).resolves.toEqual(emptyText)
+    await expect(session.write(D_NAME, 'a'.repeat(101))).resolves.toEqual(invalidValue)
+    await expect(session.write(D_NAME, `  ${'a'.repeat(101)} `)).resolves.toEqual(invalidValue)
+    expect(session.getSnapshot()).toBe(before)
+
+    await expect(session.decide(D_BACKGROUND, '2')).resolves.toEqual(needsConfirmation)
+    const waiting = ready(session)
+    await expect(session.write(D_NAME, NAMED)).resolves.toEqual({ ok: false, reason: 'change-pending' })
+    await expect(session.write('ancestry=dwarf/nowhere', '')).resolves.toEqual({ ok: false, reason: 'change-pending' })
+    expect(session.getSnapshot()).toBe(waiting)
+    expect(repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-009, FR-LOG-003, FR-LOG-007, NFR-REL-001: the trimmed name is written without book and logged with slotKind name; 100 characters are taken; the same name saves nothing; clear undoes it and the slot is open again (AC-7)', async () => {
+    const { session, docs, repository } = await background13()
+    await session.decide(D_LANGUAGE, 'language:secret-language')
+    vi.mocked(repository.save).mockClear()
+    expect(ready(session).view.openDecisions.map((decision) => decision.key)).toEqual([D_HATRED, D_AGE, D_BUILD, D_APPEARANCE, D_NAME, D_PERSONALITY])
+
+    const release = holdNextSave(repository)
+    const naming = session.write(D_NAME, `  ${NAMED}\n`)
+    expect(ready(session).save).toBe('saving')
+    expect(slotIn(session, D_NAME)).toMatchObject({ decided: true, value: NAMED })
+    expect(ready(session).pending).toBeUndefined()
+    release()
+    await expect(naming).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[D_NAME]).toEqual({ mode: 'written', text: NAMED, logged: 4 })
+    expect(saved.log[3]).toEqual({
+      id: 4,
+      at: AT,
+      kind: 'decision',
+      slot: D_NAME,
+      slotKind: 'name',
+      step: { id: STORY, name: 'Story' },
+      origin: SECRET_LANGUAGE,
+      mode: 'written',
+      subject: SECRET_LANGUAGE,
+      source: { book: CORE, abbr: 'CORE', page: 10 },
+      result: { text: NAMED },
+    })
+    expect(ready(session).view.summary.gained.languages.map((language) => language.name)).toEqual(['Common Tongue', 'Dwarfish', NAMED])
+
+    vi.mocked(repository.save).mockClear()
+    await expect(session.write(D_NAME, ` ${NAMED} `)).resolves.toEqual({ ok: true })
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.write(D_NAME, 'b'.repeat(100))).resolves.toEqual({ ok: true })
+    expect(savedDocument(docs).decisions[D_NAME]).toEqual({ mode: 'written', text: 'b'.repeat(100), logged: 5 })
+
+    await expect(session.clear(D_NAME)).resolves.toEqual({ ok: true })
+    const cleared = savedDocument(docs)
+    expect(cleared.log.at(-1)).toEqual({ id: 7, at: AT, kind: 'undone', slot: D_NAME, ref: 5, reason: 'cleared' })
+    expect(slotIn(session, D_NAME)).toMatchObject({ decided: false })
+    expect(ready(session).view.openDecisions.map((decision) => decision.key)).toContain(D_NAME)
+    expect(storyOf(session)).toMatchObject({ status: 'open', decided: 2, open: 6, total: 8 })
+  })
+
+  it('FR-DEC-017, FR-CHG-001, FR-CHG-004, FR-CHG-005, FR-CHG-008, FR-CHG-018: Background 13 with Elvish → Choose 2 sets Elvish aside after the dialog; Keep saves nothing; Choose 13 again only restores it, with no draw (AC-8)', async () => {
+    const { session, docs, repository, random } = await background13()
+    await session.decide(D_LANGUAGE, 'language:elvish')
+    vi.mocked(repository.save).mockClear()
+    const before = ready(session)
+
+    await expect(session.decide(D_BACKGROUND, '2')).resolves.toEqual(needsConfirmation)
+    const { impact } = ready(session).pending!
+    expect(impact.setAside.map((item) => [item.key, item.parent, item.decision])).toEqual([
+      [D_LANGUAGE, D_BACKGROUND, { mode: 'chosen', value: 'language:elvish', logged: 3 }],
+    ])
+    expect(impact.restored).toEqual([])
+    await expect(session.keep()).resolves.toEqual({ ok: true })
+    expect(ready(session).document).toBe(before.document)
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.decide(D_BACKGROUND, '2')).resolves.toEqual(needsConfirmation)
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    let saved = savedDocument(docs)
+    expect(saved.decisions[D_LANGUAGE]).toEqual({ mode: 'chosen', value: 'language:elvish', logged: 3, setAside: true })
+    expect(saved.log.slice(3).map((entry) => [entry.id, entry.kind, entry.slot])).toEqual([
+      [4, 'decision', D_BACKGROUND],
+      [5, 'undone', D_BACKGROUND],
+      [6, 'set-aside', D_LANGUAGE],
+    ])
+    expect(saved.log[5]).toMatchObject({ ref: 3, cause: { entry: 4 } })
+    expect(slotIn(session, D_LANGUAGE)).toBeUndefined()
+
+    await expect(session.decide(D_BACKGROUND, '13')).resolves.toEqual(needsConfirmation)
+    const back = ready(session).pending!.impact
+    expect(back.setAside).toEqual([])
+    expect(back.restored.map((item) => [item.key, item.decision])).toEqual([[D_LANGUAGE, { mode: 'chosen', value: 'language:elvish', logged: 3 }]])
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    saved = savedDocument(docs)
+    expect(saved.decisions[D_LANGUAGE]).toEqual({ mode: 'chosen', value: 'language:elvish', logged: 3 })
+    expect(slotIn(session, D_LANGUAGE)).toMatchObject({ decided: true, value: 'language:elvish' })
+    expect(storyOf(session)).toMatchObject({ decided: 2, open: 5, total: 7 })
+    expect(random).not.toHaveBeenCalled()
+  })
+
+  it('FR-CHG-001, FR-CHG-005, FR-CHG-018: a named Secret Language leaves and comes back with its name; Secret Language → Elvish with the name decided sets the name aside (AC-8)', async () => {
+    const { session, docs } = await background13()
+    await session.decide(D_LANGUAGE, 'language:secret-language')
+    await session.write(D_NAME, NAMED)
+
+    await expect(session.decide(D_BACKGROUND, '2')).resolves.toEqual(needsConfirmation)
+    expect(ready(session).pending!.impact.setAside.map((item) => item.key)).toEqual([D_LANGUAGE, D_NAME])
+    await session.confirm()
+    await expect(session.decide(D_BACKGROUND, '13')).resolves.toEqual(needsConfirmation)
+    expect(ready(session).pending!.impact.restored.map((item) => item.key)).toEqual([D_LANGUAGE, D_NAME])
+    await session.confirm()
+    expect(slotIn(session, D_NAME)).toMatchObject({ decided: true, value: NAMED })
+    expect(savedDocument(docs).decisions[D_NAME]).toEqual({ mode: 'written', text: NAMED, logged: 4 })
+
+    await expect(session.decide(D_LANGUAGE, 'language:elvish')).resolves.toEqual(needsConfirmation)
+    const pending = ready(session).pending!
+    expect(pending).toMatchObject({ kind: 'decide', key: D_LANGUAGE })
+    expect(pending.impact.setAside.map((item) => [item.key, item.parent])).toEqual([[D_NAME, D_LANGUAGE]])
+    await session.confirm()
+    expect(savedDocument(docs).decisions[D_NAME]).toEqual({ mode: 'written', text: NAMED, logged: 4, setAside: true })
+    expect(slotIn(session, D_NAME)).toBeUndefined()
+  })
+
+  it('FR-DEC-023: Roll all with the Background drawn 13 leaves the language slot open and unrolled; Story is "6 of 7"; a second Roll all gives nothing-to-roll (AC-9)', async () => {
+    // Hatred d20: 5; Age 3d6: 3 + 5 + 2; Build: 1 + 1 + 1; Appearance: 6 + 6 + 6; Background d20: 13; Personality: 2 + 2 + 2.
+    const random = sequence([4, 2, 4, 1, 0, 0, 0, 5, 5, 5, 12, 1, 1, 1])
+    const { session, docs } = await dwarfStory(random)
+    await expect(session.rollAll(STORY)).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[D_BACKGROUND]).toEqual(dwarfRolled([13], '13', 6))
+    expect(saved.decisions[D_LANGUAGE]).toBeUndefined()
+    expect(saved.log.slice(1).map((entry) => entry.slot)).toEqual([D_HATRED, D_AGE, D_BUILD, D_APPEARANCE, D_BACKGROUND, D_PERSONALITY])
+    expect(slotIn(session, D_LANGUAGE)).toMatchObject({ kind: 'choose-entity', of: 'language', decided: false })
+    expect(storyOf(session)).toMatchObject({ status: 'open', decided: 6, open: 1, total: 7 })
+    await expect(session.rollAll(STORY)).resolves.toEqual({ ok: false, reason: 'nothing-to-roll' })
+    expect(random).toHaveBeenCalledTimes(14)
+  })
+
+  it('FR-DEC-023, FR-CHG-001, FR-CHG-009, FR-CHG-018: with a language stored under 13 and the Background cleared, the Roll all that draws 13 waits with the language restored and the cause on the Background entry; Keep saves nothing; Apply saves (AC-9)', async () => {
+    const random = sequence([12, 12])
+    const { session, docs, repository } = await background13(random)
+    await session.decide(D_LANGUAGE, 'language:elvish')
+    for (const [key, entry] of [[D_HATRED, '1-2'], [D_AGE, '3'], [D_BUILD, '3'], [D_APPEARANCE, '3-4'], [D_PERSONALITY, '3']]) {
+      await expect(session.decide(key, entry)).resolves.toEqual({ ok: true })
+    }
+    await expect(session.clear(D_BACKGROUND)).resolves.toEqual(needsConfirmation)
+    await session.confirm()
+    expect(savedDocument(docs).decisions[D_LANGUAGE]).toMatchObject({ setAside: true })
+    vi.mocked(repository.save).mockClear()
+    const before = ready(session)
+
+    await expect(session.rollAll(STORY)).resolves.toEqual(needsConfirmation)
+    const waiting = ready(session).pending!
+    expect(waiting).toMatchObject({ kind: 'roll-all', step: STORY, keys: [D_BACKGROUND] })
+    expect(waiting.impact.restored.map((item) => item.key)).toEqual([D_LANGUAGE])
+    expect(waiting.impact.setAside).toEqual([])
+    await expect(session.keep()).resolves.toEqual({ ok: true })
+    expect(ready(session).document).toBe(before.document)
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.rollAll(STORY)).resolves.toEqual(needsConfirmation)
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    const logged = before.document.log.length
+    expect(saved.log.slice(logged)).toEqual([
+      expect.objectContaining({ id: logged + 1, kind: 'decision', slot: D_BACKGROUND, mode: 'rolled' }),
+      { id: logged + 2, at: AT, kind: 'restored', slot: D_LANGUAGE, ref: 3, cause: { entry: logged + 1 } },
+    ])
+    expect(slotIn(session, D_LANGUAGE)).toMatchObject({ decided: true, value: 'language:elvish' })
+    expect(storyOf(session)).toMatchObject({ status: 'done', decided: 7, open: 0, total: 7 })
+    expect(random).toHaveBeenCalledTimes(2)
+  })
+})

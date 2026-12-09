@@ -171,10 +171,12 @@ export function rollAllChange(rules: Rules, document: CharacterDocument, rolled:
     entryOf.set(slot.key, entry)
     written = place(written, slot, { ...decision, logged: entry }).document
   }
-  // A vaga rolada mais funda cuja chave é prefixo da marcada (D12); toda restaurada do Roll all descende de uma.
+  // A vaga rolada mais funda cuja chave é prefixo da marcada (D12); toda restaurada do Roll all descende de uma, porque o
+  // documento de antes está assentado (FEAT-012 D13). Sem ancestral rolada, o documento não estava: falha explícita.
   const causeOf = (key: string) => {
     const ancestors = rolled.map(({ slot }) => slot.key).filter((rolledKey) => key.startsWith(`${rolledKey}=`))
-    const nearest = ancestors.sort((a, b) => b.length - a.length)[0] ?? rolled[0].slot.key
+    const nearest = ancestors.sort((a, b) => b.length - a.length)[0]
+    if (nearest === undefined) throw new Error(`Roll all marks ${key}, but no rolled slot is an ancestor of it`)
     return { entry: entryOf.get(nearest)! }
   }
   const settled = settle(rules, written)
