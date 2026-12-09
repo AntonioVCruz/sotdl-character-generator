@@ -23,7 +23,7 @@
       Em `session.ts`: `write` aceita a vaga `name` (limite de 100 depois do `trim`, `invalid-value`; `empty-text`; mesmo texto sem gravar; decisão `written` sem `book` nem `rolls`); `logDraft` com o ramo `name` (`subject` o idioma, `source` a procedência dele, `result: { text }`). Em `changes.ts`: o `causeOf` sem o fallback, com o erro da D13.
       Pronto quando: os testes do AC-7, AC-8 e AC-9 passam no `session.test.ts` (pacote real; AC-9 com sequência fixa), e os do AC-10 no `changes.test.ts`; os testes existentes do `rollAllChange` passam sem mudança de asserção.
 
-- [ ] T5 — Guardas de tempo (design §5; NFR-PERF-002)
+- [x] T5 — Guardas de tempo (design §5; NFR-PERF-002)
       Um caso novo em `src/engine/evaluate.perf.test.ts` e um em `src/app/changes.perf.test.ts`, com as asserções do que a medida cobre (a vaga de idioma e a do nome decididas; a restaurada e o `needsDialog`).
       Pronto quando: os dois passam com p95 ≤ 20 ms (AC-16), com o tempo no `console.info`, como as guardas anteriores.
 

@@ -86,4 +86,50 @@ describe('Roll all undecided: time guard (FEAT-010)', () => {
     console.info(`NFR-PERF-002 Roll all candidate + settle + impact(null) p95, core (Dwarf, six tables): ${time.toFixed(3)} ms over ${RUNS} runs`)
     expect(time).toBeLessThanOrEqual(LIMIT_MS)
   })
+
+  it('NFR-PERF-002: the Roll all candidate that draws Background 13 and restores the language stored under it, with settle and impact with a null key, stays under 20 ms at p95 (FEAT-012 AC-16)', () => {
+    const rules = resolve([core as unknown as Book], ['sotdl.core'])
+    const language = 'ancestry=dwarf/background=13/language'
+    const chosen = (value: string, logged: number): Decision => ({ mode: 'chosen', value, book: 'sotdl.core', logged })
+    // Assentado: a Background limpa, e a escolha de idioma guardada sob a 13, marcada.
+    const before: CharacterDocument = {
+      schema: 1,
+      id: 'c1',
+      contentVersion: '0.0.0',
+      revision: 9,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      sources: { order: ['sotdl.core'] },
+      decisions: {
+        ancestry: { mode: 'chosen', value: 'ancestry:dwarf', logged: 1 },
+        'ancestry=dwarf/hated-creature': chosen('1-2', 4),
+        'ancestry=dwarf/age': chosen('8-12', 5),
+        'ancestry=dwarf/build': chosen('9-12', 6),
+        'ancestry=dwarf/appearance': chosen('9-11', 7),
+        'ancestry=dwarf/personality': chosen('9-12', 8),
+        [language]: { mode: 'chosen', value: 'language:elvish', logged: 3, setAside: true },
+      },
+      text: {},
+      log: [],
+    }
+    const view = evaluate(rules, before)
+    const keys = rollAllKeys(view, 'step:story')
+    expect(keys).toEqual(['ancestry=dwarf/background'])
+    const slot = view.slots.find((candidate) => candidate.key === keys[0]) as TableSlot
+
+    const run = () => {
+      const candidate = rollAllChange(rules, before, [rolledIn(slot, [13])], AT)
+      return impact(rules, before, candidate.document, null)
+    }
+    // O que a medida cobre: a Background em 13, a escolha de idioma restaurada, e o diálogo abre.
+    const result = run()
+    expect(result.restored.map((item) => item.key)).toEqual([language])
+    expect(result.setAside).toEqual([])
+    expect(result.after.slots.find((candidate) => candidate.key === language)).toMatchObject({ decided: true, value: 'language:elvish' })
+    expect(result.needsDialog).toBe(true)
+
+    const time = p95Of(run)
+    console.info(`NFR-PERF-002 Roll all candidate + settle + impact(null) p95, core (Dwarf, Background 13, language restored): ${time.toFixed(3)} ms over ${RUNS} runs`)
+    expect(time).toBeLessThanOrEqual(LIMIT_MS)
+  })
 })

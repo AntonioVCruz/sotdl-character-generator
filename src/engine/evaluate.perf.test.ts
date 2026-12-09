@@ -324,6 +324,36 @@ describe('evaluate: time guard', () => {
     expect(time).toBeLessThanOrEqual(LIMIT_MS)
   })
 
+  it('NFR-PERF-002: evaluate of a Dwarf with the six tables decided, Background 13 with a named Secret Language and the adjustment stays under 20 ms at p95 (FEAT-012 AC-16)', () => {
+    const rules = resolve([core as unknown as Book], ['sotdl.core'])
+    const language = 'ancestry=dwarf/background=13/language'
+    const name = `${language}=secret-language/name`
+    const document = character(['sotdl.core'], {
+      ancestry: 'ancestry:dwarf',
+      adjustment: { decrease: 'attribute:strength', increase: 'attribute:intellect' },
+      [language]: 'language:secret-language',
+    })
+    const entries = { 'hated-creature': '1-2', age: '8-12', build: '9-12', appearance: '9-11', background: '13', personality: '9-12' }
+    for (const [grant, entry] of Object.entries(entries)) {
+      document.decisions[`ancestry=dwarf/${grant}`] = { mode: 'chosen', value: entry, book: 'sotdl.core' }
+    }
+    document.decisions[name] = { mode: 'written', text: "Thieves' Hand" }
+    // O que a medida cobre (§5): a vaga de idioma e a do nome decididas, o `owned` e a junção dos idiomas.
+    const view = evaluate(rules, document)
+    expect(view.slots.filter((slot) => slot.kind === 'table' && slot.decided)).toHaveLength(6)
+    const slot = view.slots.find((candidate) => candidate.key === language)
+    expect(slot).toMatchObject({ kind: 'choose-entity', of: 'language', decided: true })
+    expect(slot?.kind === 'choose-entity' && slot.options.filter((option) => option.owned).map((option) => option.name)).toEqual(['Common Tongue', 'Dwarfish'])
+    expect(view.slots.find((candidate) => candidate.key === name)).toMatchObject({ kind: 'name', decided: true })
+    expect(view.summary.gained.languages.map((gained) => gained.name)).toEqual(['Common Tongue', 'Dwarfish', "Thieves' Hand"])
+    expect(view.slots.find((candidate) => candidate.key === 'adjustment')?.decided).toBe(true)
+    expect(view.openDecisions).toEqual([])
+
+    const time = p95(rules, document)
+    console.info(`NFR-PERF-002 evaluate p95, core (Dwarf, six tables, Background 13, named Secret Language, adjustment): ${time.toFixed(3)} ms over ${RUNS} runs`)
+    expect(time).toBeLessThanOrEqual(LIMIT_MS)
+  })
+
   it('NFR-PERF-002: evaluate of a table fixture (6 rolled tables of 20 entries, 10 add, 4 set, 2 add.dice decided) stays under 20 ms at p95', () => {
     const { rules, document } = tableFixture()
     // O porte declarado no nome do teste.
