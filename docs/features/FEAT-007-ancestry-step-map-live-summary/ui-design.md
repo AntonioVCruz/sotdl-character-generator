@@ -1,7 +1,7 @@
 # UI Design: FEAT-007 — Etapa Ancestry, mapa de etapas e resumo vivo
 
 > Feature de: `docs/implementation-plan.md` · Par com: `technical-design.md`
-> Telas: SCR-WEB-003, SCR-WEB-016 · Modo: por feature, com rigor de âncora (primeira execução; não houve telas-âncora) · Status: Verified (re-verificação após a emenda E1–E4 do design system, 2026-11-12; emenda de 2026-11-26 re-verificada contra o `design.md`: sem token, componente nem estado visual novo) · Data: 2026-11-12 · Emenda de 2026-11-14: foco do save-failed depois de "Try again" (re-verificação contra a E7), que no sucesso só sai do alerta para o `h1` se estava nele (C2) · Emenda de 2026-11-26: aviso do navegador ao sair enquanto grava e texto do save-failed, pela revisão externa de 2026-11-25 (DEF-016 e DEF-018)
+> Telas: SCR-WEB-003, SCR-WEB-016 · Modo: por feature, com rigor de âncora (primeira execução; não houve telas-âncora) · Status: Verified (re-verificação após a emenda E1–E4 do design system, 2026-11-12; emenda de 2026-11-26 re-verificada contra o `design.md`: sem token, componente nem estado visual novo) · Data: 2026-11-12 · Emenda de 2026-11-14: foco do save-failed depois de "Try again" (re-verificação contra a E7), que no sucesso só sai do alerta para o `h1` se estava nele (C2) · Emenda de 2026-11-26: aviso do navegador ao sair enquanto grava e texto do save-failed, pela revisão externa de 2026-11-25 (DEF-016 e DEF-018) · Emenda de 2026-12-09: o aviso ao sair passa da moldura para a casca do app, em qualquer tela, enquanto houver gravação de sessão, e os limites são revistos (DEF-022; DEF-024 registrado); re-verificada contra o `design.md`: sem token, componente, estado visual nem texto novo
 
 Autoridade: `docs/design.md` e `docs/tokens.json`. Todo valor visual abaixo é token (`--…`) ou classe `.typography-*`; os breakpoints são `@custom-media` (`--bp-md`, `--bp-below-md`, `--bp-xl`, `--bp-below-xl`). Ícones: Lucide (`design.md` §2), traço `--icon-stroke`, decorativos com `aria-hidden`. Texto da interface em inglês (NFR-L10N-001), fechado na seção [Textos](#textos). Nenhum texto dos livros (P22).
 
@@ -275,14 +275,16 @@ Moldura comum às etapas do construtor. A FEAT-007 a cria; as features das outra
 
 **Anel de foco num contêiner** (convenção do DEF-002, `851b60a`): todo componente de etapa que desenha o anel de foco num contêiner, e não no próprio elemento focado (como o `option-card` e o `segmented-control`, cujo input fica oculto), marca esse contêiner com `data-focus-ring`. Abaixo de `--bp-md`, no foco por teclado, a moldura leva esse contêiner à vista, acima da região fixa. Toda etapa nova com esse padrão entra no `e2e/builder-dock.spec.ts`.
 
-**Saída com gravação pendente** (`snapshot.save === 'saving'`; NFR-REL-001; *emenda de 2026-11-26, DEF-016*):
-- Pelo snapshot (C2), nunca pelo retorno do comando: enquanto `save` é `'saving'`, a moldura registra na janela um ouvinte de `beforeunload` que pede a confirmação do navegador (`event.preventDefault()`, e `event.returnValue` onde o motor ainda pede). Com `'saved'` ou `'failed'`, o ouvinte sai.
-- Sem texto próprio: o navegador mostra a pergunta dele. Sem mudança visual na moldura.
-- Com `'failed'`, não há aviso ao sair: o alerta do [save-failed](#save-failed) já diz o que se perde.
+**Saída com gravação pendente** (NFR-REL-001; *emenda de 2026-11-26, DEF-016*; *emenda de 2026-12-09, DEF-022*: passa da moldura para a casca do app):
+- Enquanto houver gravação de sessão em andamento (`app.pendingSaves` maior que 0; technical-design §3.2, §3.4 e D12), em qualquer tela (construtor, Home, About), fechar ou recarregar a página pede a confirmação do navegador. É a casca do app que registra na janela o ouvinte de `beforeunload` (`event.preventDefault()`, e `event.returnValue` onde o motor ainda pede), pelo valor observado (C2), nunca pelo retorno do comando. Quando a última gravação termina, o ouvinte sai. A moldura não tem mais ouvinte próprio.
+- Sem texto próprio: o navegador mostra a pergunta dele. Sem mudança visual na moldura nem em outra tela.
+- Com `'failed'`, nada muda: não há aviso ao sair, porque a gravação terminou, e o texto do [save-failed](#save-failed) continua valendo (DEF-018).
 - Limites aceitos:
   - no celular, o evento não é confiável: o navegador pode descartar a página sem dispará-lo;
-  - o navegador só mostra a pergunta se a página teve ativação do usuário; o clique da decisão conta;
-  - o aviso não protege a navegação dentro do app (a marca, "Back to My characters", About). A moldura não precisa disso: a sessão segue gravando enquanto o app está aberto, e só a falha perde a escolha, o que o texto do save-failed diz (DEF-018).
+  - o navegador só mostra a pergunta se a página teve ativação do usuário: o clique da decisão conta; a gravação do aviso ao abrir não tem clique;
+  - navegar dentro do app (a marca, "Back to My characters", About) não pergunta: a sessão segue gravando fora do construtor, e a casca continua protegendo o fechamento da página até a gravação terminar;
+  - a criação de personagem ("New character" na Home) fica fora: ela não é gravação de sessão;
+  - uma falha de gravação depois de sair do construtor não aparece em tela nenhuma: o alerta do save-failed só existe na moldura, e a Home mostra o último estado gravado. A decisão se perde sem aviso, contra a FR-CHAR-010. Registrado como **DEF-024**, sem tratamento nesta emenda.
 
 ## Textos
 
