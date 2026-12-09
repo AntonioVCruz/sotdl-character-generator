@@ -3,7 +3,7 @@
 > Feature de: `docs/implementation-plan.md` §3 (E3) e §5 · Épico: E3 Construtor de nível 0
 > Implementa: FR-STEP-001, 002, 003; FR-FLOW-001 a 014, 018; FR-CALC-001; FR-DEC-011; FR-SRC-010; FR-CONT-006, 009; FR-CONT-003 (parcial: Dwarf e Human do core na etapa Ancestry)
 > Realiza: UC-003 (fluxo principal e 4a) · Telas: SCR-WEB-003, SCR-WEB-016 (desenhadas pelo ui-design)
-> Status: Verified · Data: 2026-11-12
+> Status: Verified · Data: 2026-11-12 · Emenda de 2026-12-09: gravações pendentes do `app` e aviso ao sair na casca da interface (DEF-022; §3.2, §3.4, D12, §8)
 
 ## 1. Intenção
 
@@ -137,6 +137,25 @@ As gravações são serializadas: a última vence, e o documento é gravado inte
 
 Nenhuma entrada de log é escrita nesta feature: o log de decisões entra com a FEAT-009 (FR-LOG-001; §8).
 
+**Gravações pendentes do `app`** (*emenda de 2026-12-09, DEF-022*; NFR-REL-001, FR-CHAR-009). Uma sessão continua gravando depois que o construtor sai de cena, e quem sabe disso é o `app`, não a tela. O contrato fica no `app` porque ele é o único módulo que escreve (architecture.md §5.2), e porque a sessão que saiu de cena não tem mais leitor na interface.
+
+```ts
+app.pendingSaves: {                       // store externo, como a sessão (ADR-006)
+  subscribe(listener: () => void): () => void
+  getSnapshot(): number                   // gravações de sessão em andamento, >= 0
+}
+
+SessionDeps.saveTracker?: SaveTracker     // padrão: um que não faz nada
+SaveTracker = { begin(): () => void }     // begin ao começar; a função devolvida, ao terminar
+```
+
+- **`createApp`** cria um contador por instância (`createSaveCounter()`), passa-o a toda sessão que cria (`createSession`) e expõe só a leitura (`subscribe`, `getSnapshot`). A interface não soma nem subtrai.
+- **`persist`** chama `begin()` depois da recusa sem documento (`status !== 'ready'`, que não grava) e antes de entrar na fila de gravações, e chama o `end` devolvido quando o `repository.save` dessa gravação termina, com sucesso ou com falha, antes de o snapshot passar a `saved` ou `failed`. Uma gravação na fila, esperando a anterior, já conta. Cada `end` vale uma vez.
+- **O que conta:** toda gravação que passa pelo `persist`. Decidir, rolar, Enter result, limpar e escrever passam por `record`/`propose` → `offer` → `apply`. Roll all passa por `offer` → `apply`. O Apply do diálogo de impacto (`confirm`) e o Keep de uma rerrolagem com a recusa registrada (`keep`) passam por `apply`. A nova tentativa (`retrySave`) e a gravação do aviso ao abrir (`open`, `session.ts:498`) chamam o `persist` direto. O `persist` tem o único `repository.save` da sessão (`session.ts:313`); nenhuma gravação de sessão escapa dele.
+- **Fora:** `createCharacter` (`index.ts:85`: cria o personagem, não grava decisão; a Home espera o resultado dele na tela) e `deleteCharacter` (`index.ts:98`).
+- **O contador sobrevive à desmontagem do construtor.** A sessão que saiu de cena continua gravando e contando até a gravação terminar, e o contador é do `app`, não da tela. Duas sessões em sequência: sair de um personagem com a gravação pendente e abrir outro cria uma sessão nova com o mesmo contador. O valor é a soma das duas (a do primeiro e, se houver, a do aviso ao abrir o segundo), e volta a 0 quando ambas terminam, em qualquer ordem. As filas de gravação continuam por sessão (D11); entre sessões, o IndexedDB executa as transações `readwrite` sobre `characters` na ordem em que foram criadas.
+- **Sessões criadas direto** (`createCharacterSession` sem `saveTracker`, como nos testes de tela) usam o padrão que não faz nada: o comportamento delas não muda.
+
 ### 3.3 `engine`: funções puras
 
 ```ts
@@ -214,7 +233,8 @@ Stage = { stage: 'base', value: number | null, formula?: string,
   - hook `useCharacterSession(id)` sobre o store;
   - Next e Back pela ordem do `view.steps`: Next só para etapa liberada, mesmo com pendência na atual (FR-FLOW-007, 008);
   - a seleção de uma ancestralidade é estado local da tela, com `preview` para o "o que muda" e confirmação por `decide`;
-  - a pergunta de cada etapa e os rótulos das pendências são texto do app, por id de etapa e por `kind` de vaga, nunca do pacote (D6).
+  - a pergunta de cada etapa e os rótulos das pendências são texto do app, por id de etapa e por `kind` de vaga, nunca do pacote (D6);
+  - **saída com gravação pendente** (*emenda de 2026-12-09, DEF-022*; D12): a casca da interface (`src/ui/App.tsx`) lê `app.pendingSaves` com `useSyncExternalStore` e, enquanto o valor observado é maior que 0 (C2), registra na janela o ouvinte de `beforeunload` (`event.preventDefault()` e `event.returnValue = true`). Em qualquer tela: construtor, Home, About. A moldura do construtor deixa de ter o ouvinte próprio (o efeito do DEF-016 sai do `BuilderReady`). Comportamento visível: ui-design, Builder frame, "Saída com gravação pendente".
 - **Texto genérico de fallback** para etapas sem texto próprio no app, já que o motor não conhece etapas pelo nome (ADR-003 §6). Rascunho; o texto final é do ui-design:
   - pergunta: pelo `kind` da primeira vaga raiz (`choose-entity` → "Choose your {entity kind}"); sem vaga, "{Step name}";
   - linha de regra: "{Regime label} · {ABBR} p.{page}"; sem página, só o rótulo;
@@ -299,6 +319,8 @@ sequenceDiagram
 | `ui` | `router.ts`, `screens/Builder.tsx`, `useCharacterSession.ts` | rotas da §3.4 e hook; telas do ui-design |
 | `packs/` | `index.json`, `sotdl.core.json` | `abbr`; conteúdo da §4 |
 | `e2e/` | `skeleton.spec.ts` | expectativa do mapa (Ancestry "Not started", demais bloqueadas) |
+| `app` | `session.ts`, `index.ts` | *Emenda de 2026-12-09 (DEF-022):* `SaveTracker`, `createSaveCounter`, `saveTracker` no `SessionDeps` e no `persist`; `pendingSaves` no `createApp` |
+| `ui` | `App.tsx`, `screens/Builder.tsx` | *Emenda de 2026-12-09 (DEF-022):* o ouvinte de `beforeunload` na casca; sai o efeito da moldura |
 
 ## 6. Critérios de aceitação
 
@@ -365,6 +387,26 @@ sequenceDiagram
 - **D11. A tela atualiza antes de gravar; gravações em série.**
   - Motivo: NFR-PERF-002, NFR-REL-001, FR-CHAR-010.
   - Consequência: `save: 'failed'` mantém o estado na tela, e "Try again" regrava o documento inteiro.
+- **D12. Gravações pendentes contadas no `app`; o aviso ao sair é da casca** (*emenda de 2026-12-09, DEF-022*; a D11 continua).
+  - Motivo: NFR-REL-001. A sessão grava depois que o construtor sai de cena (§3.2), e o ouvinte da moldura saía com ela: sair pelo app e fechar a aba na Home perdia a decisão (DEF-022).
+  - **Como a sessão recebe o contador:** dependência opcional `saveTracker` no `SessionDeps`, com um padrão que não faz nada, como o `lastStep` e o `random`. Alternativas rejeitadas:
+    - dependência obrigatória: mudaria toda sessão criada direto nos testes de tela (`Builder.test.tsx`, `setup`) sem ganho de comportamento;
+    - contador global no módulo `session.ts`: estado compartilhado entre instâncias do `app` e entre testes, contra a injeção de dependências do `createApp`;
+    - a casca inscrita em cada sessão: a sessão que saiu de cena não tem mais quem a referencie na interface, e a casca teria de conhecer as sessões.
+  - **Forma do ouvinte:** registrado só enquanto o valor observado é maior que 0, num efeito da casca cuja dependência é `pendingSaves > 0`, como no DEF-016. Motivos:
+    - a casca reage ao valor observado (C2);
+    - um ouvinte de `beforeunload` sempre registrado custa o cache de voltar e avançar: no Firefox, ele tira a página do cache (web.dev, "bfcache": registrar o `beforeunload` só quando preciso; não verificado nesta sessão), e o app inteiro ficaria fora dele o tempo todo.
+
+    Alternativa rejeitada: um ouvinte fixo que lê `app.pendingSaves.getSnapshot()` no evento. Ele não tem janela entre o clique e o efeito, mas paga o custo acima em toda página, sempre.
+  - **A janela entre o clique e o efeito:** o `begin()` roda no próprio clique (os comandos chegam ao `persist` sem `await` antes), e a notificação do store vem de um evento discreto. O React renderiza essa atualização como síncrona e roda os efeitos passivos dela antes de devolver o controle ao laço de eventos; o `beforeunload` é uma tarefa, então não cabe entre eles. A gravação do aviso ao abrir não tem clique: o navegador não pergunta sem ativação do usuário, com ou sem janela (ui-design, limites).
+  - Consequência: o aviso vale em qualquer tela enquanto houver gravação de sessão, e uma sessão fora de cena continua protegida até terminar. A criação de personagem fica de fora (§3.2, "Fora").
+  - **Contrato alterado (C7):** a moldura deixa de ter o ouvinte, e os testes que o exercitavam pela moldura mudam de lugar, com as mesmas asserções:
+    - `src/ui/screens/Builder.test.tsx:221` (DEF-016, gravação retida) e `:240` (DEF-016, `failSave`) renderizam só o `Builder` e deixam de valer. Os dois vão para um teste da casca novo, `src/ui/App.test.tsx`, que renderiza o `App` na rota do construtor, com o `app` do `vi.mock` montado por um `createApp` real sobre um repositório em memória (com `holdSave` e `failSave`, como o `setup` do `Builder.test.tsx`) e o pacote fictício servido por um `fetch` falso. Asserções: antes do "Choose", o `beforeunload` não é cancelado; com a escolha na tela e a gravação retida, é cancelado; depois da gravação concluída e de a tela receber o snapshot, não é; com `failSave`, depois do alerta, não é. O ajudante `leave` vai junto. Os testes do DEF-022 entram no mesmo arquivo.
+    - `Builder.test.tsx`, `vi.mock` do app (`{ createSession }`): não muda. O `Builder` continua usando só o `createSession`.
+    - `src/ui/screens/Home.test.tsx`, `vi.mock` do app: não muda. O teste renderiza só a `Home`, que não lê `pendingSaves`.
+    - `src/app/index.test.ts`: não muda. Nenhum caso confere a forma inteira do `createApp`, e o contador é exercitado pelo teste da casca, com um `createApp` real.
+    - `src/app/session.test.ts`: não muda. As sessões criadas pelo `createApp` passam a contar, e nenhuma asserção depende disso.
+    - `e2e/leave-while-saving.spec.ts`: os dois casos do DEF-016 não mudam (com o construtor na tela, a casca protege do mesmo jeito); os casos do DEF-022 são acrescentados. `e2e/flow.ts`: não muda.
 
 ## 8. Escalações e pendências
 
@@ -375,3 +417,4 @@ sequenceDiagram
 - **FEAT-011:** substituir o `has-dependents` pelo diálogo de impacto.
 - **`CONTENT_VERSION`:** continua `0.0.0` (scaffold-notes).
 - **Texto do app:** perguntas das etapas, rótulos das pendências e mensagens da §3.2 são rascunho; o ui-design fecha (NFR-USE-001).
+- **Emenda de 2026-12-09 (DEF-022):** o `app` passa a contar as gravações de sessão em andamento (`pendingSaves`, §3.2), e o aviso ao sair passa da moldura para a casca (§3.4, D12). Motivo: com a gravação pendente, sair do construtor pelo app e fechar a aba na Home perdia a decisão sem aviso, porque o ouvinte do DEF-016 saía com a moldura. Sem escalação: o contador é um store do `app` lido pelo React (ADR-006; architecture.md §5.2), sem entidade nem fronteira nova. Os critérios da §6 não mudam.
