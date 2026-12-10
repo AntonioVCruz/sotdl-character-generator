@@ -1,8 +1,13 @@
 import {
   formatNumber,
+  type Ability,
   type CharacteristicSummary,
+  type CharacterView,
   type DiceResult,
   type EffectView,
+  type EntryGrantView,
+  type GainedLanguage,
+  type ResultRef,
   type ImpactItem,
   type OpenDecision,
   type SlotView,
@@ -51,6 +56,11 @@ const STEP_TEXT: Record<string, { question: string; rule: string; lockReason?: s
   'step:attributes': {
     question: 'How strong, quick, clever and willful is your character?',
     rule: 'Your ancestry sets your starting scores. Once, you may raise one score by 1 and lower another by 1.',
+  },
+  // ui-design da FEAT-012, Textos (SCR-WEB-010).
+  'step:professions-languages': {
+    question: 'What languages and professions does your character have?',
+    rule: 'Your ancestry and some of your story results give you languages and professions. Each one shows where it came from.',
   },
 }
 
@@ -146,6 +156,8 @@ export const REGIME_PHRASE: Record<TableView['regime'], string> = {
 export const NOT_DECIDED = 'Not decided yet. Nothing else waits for it.'
 export const CHOOSE_A_RESULT = 'Choose a result.'
 export const LATER = 'Or decide later: it stays in Open decisions.'
+/** Rodapé da `subdecision` decidida (o do Size, FEAT-007; ui-design da FEAT-012, language-decided). */
+export const DECIDED = 'Decided.'
 export const NO_TEXT = 'No text added for this entry · '
 
 /** Rótulo de um segmento do `roll-card`, um por modo (ui-design da FEAT-010, write-mode). */
@@ -170,9 +182,16 @@ export const ROLL_ALL_TEXT = {
 /** "Roll all undecided · {n}"; sem nada a rolar, sem a quantidade. */
 export const rollAllLabel = (count: number) => (count > 0 ? `${ROLL_ALL_TEXT.label} · ${count}` : ROLL_ALL_TEXT.label)
 
-/** O anúncio da aplicação direta: "Rolled {n} tables. {Tabela}: {valor}. …", na ordem das vagas. */
-export const rollAllAnnouncement = (lines: { title: string; value: string }[]) =>
-  [`Rolled ${lines.length} ${lines.length === 1 ? 'table' : 'tables'}.`, ...lines.map(({ title, value }) => `${title}: ${value}.`)].join(' ')
+/**
+ * O anúncio da aplicação direta: "Rolled {n} tables. {Tabela}: {valor}. …", na ordem das vagas; com pendências da etapa
+ * depois da aplicação, "Still open in this step: {títulos}." no fim (ui-design da FEAT-012, roll-all-grant).
+ */
+export const rollAllAnnouncement = (lines: { title: string; value: string }[], open: string[] = []) =>
+  [
+    `Rolled ${lines.length} ${lines.length === 1 ? 'table' : 'tables'}.`,
+    ...lines.map(({ title, value }) => `${title}: ${value}.`),
+    ...(open.length > 0 ? [`Still open in this step: ${open.join(', ')}.`] : []),
+  ].join(' ')
 
 /** Ids da linha do Roll all: o motivo recebe o foco depois da aplicação (P1 = A), e o botão, se continuar habilitado. */
 export const ROLL_ALL_IDS = { button: 'roll-all', reason: 'roll-all-reason' } as const
@@ -198,17 +217,113 @@ export function effectText(effect: EffectView, decided?: number): string {
 /** Linha agrupada do Decide now (SCR-WEB-003): "6 tables in Story". */
 export const tablesIn = (count: number, step: string) => `${count} ${count === 1 ? 'table' : 'tables'} in ${step}`
 
+/** A frase das pendências abaixo das tabelas, depois de "{d} of {n} decided." (ui-design da FEAT-012, decide-now-open). */
+export const alsoOpen = (titles: string[]) => (titles.length > 0 ? ` Also open: ${titles.join(', ')}.` : '')
+
+// ui-design da FEAT-012, Textos: subdecisão de idioma e campo do nome (SCR-WEB-009).
+
+/** O motivo da opção desabilitada: o que o personagem já fala por outra origem (FR-DEC-013). */
+export const ALREADY_YOURS = 'already yours'
+
+/** O limite do nome digitado, imposto no campo (FEAT-012 D7): a recusa `invalid-value` do comando é só defesa. */
+export const NAME_LIMIT = 100
+
+export const NAME_TEXT = {
+  help: 'Type its name, as you and your GM decide. Up to 100 characters.',
+  limit: "You've reached the limit. Text past 100 characters isn't kept.",
+  use: 'Use this name',
+  cancel: 'Cancel',
+  change: 'Change name',
+  undo: 'Undo name',
+} as const
+
+/** As recusas do `write` na vaga do nome (name-refused). */
+export const NAME_REFUSAL = {
+  'empty-text': "Type a name first. Spaces alone don't count.",
+  'invalid-value': 'Use a name of 100 characters or fewer.',
+} as const
+
+/** A origem de um resultado: "{tabela} {faixa}" ("Dwarf Background 13"; ui-design da FEAT-012, Decisões entre telas). */
+export const resultOrigin = (from: ResultRef) => `${from.table.name} ${rangeText(from.entry)}`
+
+/**
+ * Chip de uma concessão da entrada (grant-chips): o idioma pela vaga filha, na visão dada ("Language +1 (choose)",
+ * "Language +1 (Elvish)"; num idioma de nome digitado, o nome do idioma), e a profissão pelo nome.
+ */
+export function grantText(grant: EntryGrantView, slots: SlotView[]): string {
+  if (grant.kind === 'profession') return `Profession +1 (${grant.name})`
+  const slot = slots.find((candidate) => candidate.key === grant.slot)
+  const chosen = slot?.kind === 'choose-entity' && slot.decided ? slot.options.find((option) => option.id === slot.value) : undefined
+  return `Language +1 (${chosen?.name ?? 'choose'})`
+}
+
+// ui-design da FEAT-012, Textos (SCR-WEB-010): Professions & languages.
+
+export const FIELD_TEXT = {
+  professions: 'Professions',
+  languages: 'Languages',
+  none: 'None yet.',
+  noLanguages: 'None yet. Your ancestry gives you your first languages.',
+  // Texto provisório: sai na FEAT-032, com as vagas de profissão.
+  professionsLater: "Rolling or choosing your two starting professions isn't available yet.",
+} as const
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** O que um idioma permite, na ordem fala, leitura, escrita: "Speak", "Speak and read", "Speak, read and write". */
+export function abilitiesText(abilities: Ability[]): string {
+  const [first, ...rest] = abilities
+  if (first === undefined) return ''
+  if (rest.length === 0) return capitalized(first)
+  return `${[capitalized(first), ...rest.slice(0, -1)].join(', ')} and ${rest[rest.length - 1]}`
+}
+
+/** A origem de um idioma ganho: a ancestralidade pelo nome; o resultado pela tabela e a faixa; várias, cada uma com o que dá. */
+export function languageOrigin(language: GainedLanguage): string {
+  const name = ({ origin }: GainedLanguage['origins'][number]) => (origin.kind === 'ancestry' ? origin.name : resultOrigin(origin))
+  if (language.origins.length === 1) return name(language.origins[0])
+  return language.origins.map((origin) => `${name(origin)} (${origin.abilities.join(', ')})`).join(', ')
+}
+
+/** A linha pendente de idioma de outra etapa: o estado, com a origem, e o atalho (language-pending). */
+export function pendingLanguageText(decision: Pick<OpenDecision, 'kind' | 'from'>, step: string): { state: string; link: string } {
+  const from = decision.from ? ` From ${resultOrigin(decision.from)}.` : ''
+  return decision.kind === 'name'
+    ? { state: `Not named yet.${from}`, link: `Name it in ${step}` }
+    : { state: `Not chosen yet.${from}`, link: `Choose it in ${step}` }
+}
+
+/** O contador de idiomas pendentes de outra etapa: "1 language still open in Story". */
+export const languagesStillOpen = (count: number, step: string) => `${count} ${count === 1 ? 'language' : 'languages'} still open in ${step}`
+
+/** As pendências de idioma de outra etapa (FR-STEP-021): a vaga de idioma e a do nome, na ordem de `openDecisions`. */
+export const languagesElsewhere = (view: Pick<CharacterView, 'openDecisions'>, step: Pick<StepView, 'id'>) =>
+  view.openDecisions.filter((decision) => (decision.of === 'language' || decision.kind === 'name') && decision.stepId !== step.id)
+
+/**
+ * Os contadores do cabeçalho para os idiomas pendentes de outra etapa, um por etapa de origem, na ordem das etapas
+ * (ui-design da FEAT-012, Cabeçalho da Professions & languages). Só na etapa com o campo `languages`.
+ */
+export function languagePills(view: Pick<CharacterView, 'openDecisions' | 'steps'>, step: StepView): string[] {
+  if (!step.fields?.includes('languages')) return []
+  const pending = languagesElsewhere(view, step)
+  return view.steps.flatMap((origin) => {
+    const count = pending.filter((decision) => decision.stepId === origin.id).length
+    return count > 0 ? [languagesStillOpen(count, origin.name)] : []
+  })
+}
+
 /** Título de uma pendência pelo `kind` da vaga. */
 export function decisionTitle(
   decision: Pick<OpenDecision, 'kind' | 'target' | 'table' | 'dice' | 'of' | 'entity' | 'from'>,
   nameOf: (id: string) => string,
 ): string {
   switch (decision.kind) {
-    // Rótulo provisório do idioma (FEAT-012 T3); o final é do ui-design (T6).
+    // ui-design da FEAT-012, open-decision-labels: "Extra language" e "{Idioma} name".
     case 'choose-entity':
-      return decision.of === 'language' ? 'Language' : 'Ancestry'
+      return decision.of === 'language' ? 'Extra language' : 'Ancestry'
     case 'name':
-      return decision.entity?.name ?? 'Name'
+      return `${decision.entity?.name ?? 'Language'} name`
     case 'choose-value':
       return decision.target ? nameOf(decision.target) : 'Choice'
     case 'attribute-increase':
@@ -225,9 +340,13 @@ export function decisionTitle(
   }
 }
 
-/** Onde a pendência se resolve: "{Step}" ou "{Step} · {origem}". */
+/**
+ * Onde a pendência se resolve: "{Step}" ou "{Step} · {origem}". Com `from` (as vagas concedidas por um resultado), a
+ * origem é ele, no lugar do `source`: "Story · Dwarf Background 13" (ui-design da FEAT-012, open-decision-labels).
+ */
 export function decisionWhere(decision: OpenDecision, steps: StepView[]): string {
   const step = steps.find((candidate) => candidate.id === decision.stepId)?.name ?? ''
+  if (decision.from) return `${step} · ${resultOrigin(decision.from)}`
   return decision.source ? `${step} · ${decision.source.name}` : step
 }
 
@@ -264,6 +383,8 @@ export const dependsOnText = (decision: string) => `depends on ${decision}`
 export const shiftText = (increase: string, decrease: string) => `${increase} +1, ${decrease} −1`
 
 const ANCESTRY_ACTIONS = { keep: 'Keep current ancestry', apply: 'Apply new ancestry' }
+// ui-design da FEAT-012, by-language.
+const LANGUAGE_ACTIONS = { keep: 'Keep current language', apply: 'Apply new language' }
 const RESULT_ACTIONS = { keep: 'Keep current result', apply: 'Apply new result' }
 const RESULTS_ACTIONS = { keep: 'Keep current results', apply: 'Apply new results' }
 /** O valor curto de uma escrita nos títulos, nunca o texto (ui-design da FEAT-010, Decisões entre telas). */
@@ -315,6 +436,7 @@ export function impactWording(
   if (slot?.kind === 'choose-entity' && slot.of === 'ancestry') {
     return { title: current === null ? changeTitle(subject, null, next) : `Switch from ${current} to ${next}?`, ...ANCESTRY_ACTIONS }
   }
+  if (slot?.kind === 'choose-entity' && slot.of === 'language') return { title: changeTitle('your extra language', current, next), ...LANGUAGE_ACTIONS }
   if (slot?.kind === 'table' || slot?.kind === 'roll-effect') {
     if (kind === 'roll') return { title: current === null ? `Use this roll for ${subject}?` : `Use the new roll for ${subject}?`, ...RESULT_ACTIONS }
     return { title: changeTitle(subject, current, next), ...RESULT_ACTIONS }
@@ -390,9 +512,9 @@ export function partsOf(slot: SlotView, decision: Decision, nameOf: (id: string)
     }
     case 'choose-entity':
       return { title, value: nameOf(String((decision as Extract<Decision, { mode: 'chosen' }>).value)) }
-    // O nome digitado de um idioma (FEAT-012 D7): o texto.
+    // O nome digitado de um idioma (ui-design da FEAT-012, language-lines): a forma da written-line, sem modo.
     case 'name':
-      return { title, value: decision.mode === 'written' ? decision.text : '' }
+      return { title, value: '', text: decision.mode === 'written' ? decision.text : '' }
     default: {
       const value = (decision as Extract<Decision, { mode: 'chosen' }>).value
       return { title, value: typeof value === 'number' ? formatValue(value) : String(value) }
@@ -407,8 +529,16 @@ export function partsOf(slot: SlotView, decision: Decision, nameOf: (id: string)
 export function partsOfLogged(log: LogEntry[], logged: number | undefined): LineParts | undefined {
   const entry = log.find((candidate): candidate is DecisionEntry => candidate.kind === 'decision' && candidate.id === logged)
   if (!entry) return undefined
-  const title = entry.subject?.name ?? entry.step.name
+  // ui-design da FEAT-012, language-lines: a escolha de idioma concedida por uma tabela é "Extra language"; o nome,
+  // "{Idioma} name", sem modo. A ancestralidade continua com o título da etapa.
+  const title =
+    entry.slotKind === 'choose-entity' && entry.origin?.id.startsWith('table:')
+      ? decisionTitle({ kind: 'choose-entity', of: 'language' }, (id) => id)
+      : entry.slotKind === 'name'
+        ? decisionTitle({ kind: 'name', ...(entry.subject && { entity: entry.subject }) }, (id) => id)
+        : (entry.subject?.name ?? entry.step.name)
   const { result } = entry
+  if ('text' in result && entry.slotKind === 'name') return { title, value: '', text: result.text }
   // A escrita (ui-design da FEAT-010, written-line): o texto da entrada, inteiro, com o modo `written` dela.
   if ('text' in result) return { title, value: '', mode: entry.mode, text: result.text }
   const value =

@@ -11,6 +11,7 @@ import {
   effectText,
   formatModifier,
   formatValue,
+  grantText,
   IMPACT_TEXT,
   impactWording,
   partsOf,
@@ -101,7 +102,7 @@ function ImpactContent({ pending, nameOf, onKeep, onApply }: {
               ))}
             </div>
           ) : (
-            <ColumnValue slot={from} nameOf={nameOf} />
+            <ColumnValue slot={from} view={impact.before} nameOf={nameOf} />
           )}
         </div>
         <div className="impact-dialog__column">
@@ -114,7 +115,7 @@ function ImpactContent({ pending, nameOf, onKeep, onApply }: {
               })}
             </div>
           ) : (
-            <ColumnValue slot={to} nameOf={nameOf} />
+            <ColumnValue slot={to} view={impact.after} nameOf={nameOf} />
           )}
         </div>
       </div>
@@ -211,8 +212,12 @@ function Recalculated({ change }: { change: ValueChange }) {
   )
 }
 
-/** Valor de Current ou New pelo `kind` da vaga (ui-design, Estrutura, item 2); sem resultado, "Not decided yet.". */
-function ColumnValue({ slot, nameOf }: { slot: SlotView | undefined; nameOf: (id: string) => string }) {
+/**
+ * Valor de Current ou New pelo `kind` da vaga (ui-design, Estrutura, item 2); sem resultado, "Not decided yet.". A visão é
+ * a da coluna (`impact.before` em Current, `impact.after` em New): os chips de concessão saem das vagas filhas dela
+ * (ui-design da FEAT-012, grant-chips).
+ */
+function ColumnValue({ slot, view, nameOf }: { slot: SlotView | undefined; view: CharacterView; nameOf: (id: string) => string }) {
   if (!slot || !slot.decided) return <p className="typography-meta">{IMPACT_TEXT.notDecided}</p>
   switch (slot.kind) {
     case 'choose-entity': {
@@ -236,6 +241,7 @@ function ColumnValue({ slot, nameOf }: { slot: SlotView | undefined; nameOf: (id
         )
       }
       const entry = slot.table.entries.find((candidate) => candidate.key === result.entry)
+      const chips = entry ? [...entry.effects.map((effect) => effectText(effect)), ...entry.grants.map((grant) => grantText(grant, view.slots))] : []
       return (
         <>
           <p className="impact-dialog__value">
@@ -243,7 +249,7 @@ function ColumnValue({ slot, nameOf }: { slot: SlotView | undefined; nameOf: (id
             {entry?.entity && <span className="typography-title-sm">{entry.entity.name}</span>}
           </p>
           <p className="typography-meta impact-dialog__calc">{result.mode === 'chosen' ? IMPACT_TEXT.chosen : resultCalc(tableDice(slot.table.dice), result)}</p>
-          {entry && entry.effects.length > 0 && <EffectChips texts={entry.effects.map((effect) => effectText(effect))} />}
+          {chips.length > 0 && <EffectChips texts={chips} />}
         </>
       )
     }
@@ -262,9 +268,9 @@ function ColumnValue({ slot, nameOf }: { slot: SlotView | undefined; nameOf: (id
       const { increase, decrease } = slot.value as { increase: string; decrease: string }
       return <p className="typography-body">{`${nameOf(increase)} +1, ${nameOf(decrease)} −1`}</p>
     }
-    // O nome digitado de um idioma (FEAT-012 D7): o texto.
+    // O nome digitado de um idioma (ui-design da FEAT-012, by-language): o texto, com a quebra da written-line, sem "Written".
     case 'name':
-      return <p className="typography-body">{slot.value}</p>
+      return <p className="typography-body written-text">{slot.value}</p>
     default:
       return <p className="typography-body">{typeof slot.value === 'number' ? formatValue(slot.value) : String(slot.value)}</p>
   }

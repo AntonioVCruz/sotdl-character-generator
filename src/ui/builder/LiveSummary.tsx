@@ -71,8 +71,11 @@ export function LiveSummary({ view, nameOf }: { view: CharacterView; nameOf: (id
       {(gained.languages.length > 0 || gained.talents.length > 0) && (
         <div className="live-summary__gained">
           <Eyebrow secondary>Gained so far</Eyebrow>
+          {/* ui-design da FEAT-012, gained-so-far: todos os idiomas, sem a origem; o de nome digitado com o idioma. */}
           {gained.languages.length > 0 && (
-            <p className="typography-meta">{gained.languages.map((l) => `${l.name} (${l.abilities.join(', ')})`).join(', ')}</p>
+            <p className="typography-meta live-summary__languages">
+              {gained.languages.map((l) => `${l.typed ? `${l.name} · ${nameOf(l.id)}` : l.name} (${l.abilities.join(', ')})`).join(', ')}
+            </p>
           )}
           {gained.talents.length > 0 && <p className="typography-meta">{gained.talents.map((t) => t.name).join(', ')}</p>}
         </div>

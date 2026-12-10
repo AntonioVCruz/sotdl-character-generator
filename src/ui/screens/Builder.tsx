@@ -6,8 +6,19 @@ import type { CharacterView, StepView } from '../../engine'
 import { AppHeader, PageFooter } from '../AppHeader'
 import { AncestryStep } from '../builder/AncestryStep'
 import { AttributesStep } from '../builder/AttributesStep'
-import { formatValue, isTablesStep, lockReason, OPEN_MESSAGE, ROLL_ALL_IDS, SAVE_FAILED, slotElementId, statusLabel } from '../builder/copy'
+import {
+  formatValue,
+  isTablesStep,
+  languagePills,
+  lockReason,
+  OPEN_MESSAGE,
+  ROLL_ALL_IDS,
+  SAVE_FAILED,
+  slotElementId,
+  statusLabel,
+} from '../builder/copy'
 import { FallbackStep } from '../builder/FallbackStep'
+import { FieldsStep } from '../builder/FieldsStep'
 import { ImpactDialog } from '../builder/ImpactDialog'
 import { OpenNotice } from '../builder/OpenNotice'
 import { TablesStep } from '../builder/TablesStep'
@@ -219,7 +230,7 @@ function BuilderReady({ session, snapshot, route }: {
         <main className="builder__step" ref={step}>
           <SaveAlert session={session} snapshot={snapshot} titleRef={title} />
           <OpenNotice session={session} snapshot={snapshot} titleRef={title} nameOf={nameOf} />
-          <StepHeader step={current} steps={view.steps} slots={view.slots} rules={rules} titleRef={title} />
+          <StepHeader step={current} steps={view.steps} slots={view.slots} rules={rules} elsewhere={languagePills(view, current)} titleRef={title} />
           {/* O corpo sai do `kind` da vaga raiz da etapa, nunca do nome dela (ADR-003 §6). */}
           {stepRoot?.kind === 'choose-entity' && stepRoot.of === 'ancestry' ? (
             <AncestryStep session={session} snapshot={snapshot} slot={stepRoot} nameOf={nameOf} />
@@ -228,6 +239,9 @@ function BuilderReady({ session, snapshot, route }: {
           ) : isTablesStep(current, view.slots) ? (
             // Sem vaga raiz e com vagas `table` (technical-design da FEAT-009 §3.4); o motor não sabe que é a Story.
             <TablesStep session={session} snapshot={snapshot} step={current} nameOf={nameOf} />
+          ) : current.fields?.length ? (
+            // Pelos campos da ficha que a etapa reúne (FEAT-012 D12; ADR-003 §6), nunca pelo id nem pelo nome dela.
+            <FieldsStep id={id} view={view} step={current} nameOf={nameOf} />
           ) : (
             <FallbackStep step={current} slots={view.slots} nameOf={nameOf} />
           )}

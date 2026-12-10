@@ -27,7 +27,7 @@
       Um caso novo em `src/engine/evaluate.perf.test.ts` e um em `src/app/changes.perf.test.ts`, com as asserções do que a medida cobre (a vaga de idioma e a do nome decididas; a restaurada e o `needsDialog`).
       Pronto quando: os dois passam com p95 ≤ 20 ms (AC-16), com o tempo no `console.info`, como as guardas anteriores.
 
-- [ ] T6 — Interface: subdecisão na Story e corpo da Professions & languages (design §3.4; ui-design da FEAT-012; SCR-WEB-009, SCR-WEB-010)
+- [x] T6 — Interface: subdecisão na Story e corpo da Professions & languages (design §3.4; ui-design da FEAT-012; SCR-WEB-009, SCR-WEB-010)
       Pelo `ui-design.md`: a subdecisão de idioma e o campo do nome no cartão da tabela, com "already yours" desabilitado; os chips de concessão; as listas de idiomas e de profissões pela `step.fields`, com a linha pendente e o atalho; os rótulos de Open decisions e do diálogo; o destino de foco do `appliedTarget`. Sai o texto provisório da T3. Entrada nos estados pela mudança do snapshot (D11 da FEAT-007; C2). Seletores e nomes pela tabela C1 do ui-design; se ela mudar ajudantes de `e2e/` (ex.: `card()` com `exact: true`), a mudança vai aqui, conforme o §7 do ui-design.
       Pronto quando: os testes do AC-11 e do AC-12 passam no `Builder.test.tsx`, com a gravação retida e com `save-failed`; `npx playwright test e2e/story.spec.ts e2e/impact.spec.ts e2e/builder-dock.spec.ts --retries=0 --workers=1` verde nos 5 projetos.
 

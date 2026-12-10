@@ -713,6 +713,11 @@ a.step-map__item--current:hover {
   gap: var(--space-1);
 }
 
+/* ui-design da FEAT-012, gained-so-far: um nome digitado longo quebra na largura do resumo. */
+.live-summary__languages {
+  overflow-wrap: anywhere;
+}
+
 /* open-decisions (design.md §4) */
 .open-decisions__list {
   display: grid;
@@ -1121,6 +1126,68 @@ a.step-map__item--current:hover {
   }
 }
 
+/* Opção desabilitada, como a já possuída da grade de idiomas (design.md §4, disabled; "already yours" em texto). */
+.range-grid__entry[data-disabled] {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+/* Subdecisão de idioma no cartão (ui-design da FEAT-012, language-open): abaixo da coluna de resultado, na largura do
+   corpo do cartão; a grade --space-2 abaixo da pergunta (gap da subdecision). */
+.language-box__note {
+  color: var(--color-text-secondary);
+}
+
+/* A vaga do nome, --space-3 abaixo da grade (gap + margem); o bloco do nome lido a partir do rótulo, com as ações
+   --space-3 abaixo (name-open, name-decided). */
+.name-box {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+}
+
+.name-box__result {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* O nome digitado (100 caracteres sem espaço) quebra na largura da caixa. */
+.name-box__text {
+  overflow-wrap: anywhere;
+}
+
+.name-box__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* O campo do nome (design.md §4, text-input e Validação): rótulo, campo, ajuda e erro empilhados em toda a largura da
+   caixa, e as ações --space-3 abaixo. A região viva do erro, vazia, não ocupa espaço. */
+.name-form__field {
+  display: flex;
+  flex-direction: column;
+}
+
+.name-form .text-input {
+  width: 100%;
+}
+
+.name-form .text-input,
+.name-form__help,
+.name-form__error .field-error {
+  margin-top: var(--space-1);
+}
+
+.name-form__help {
+  color: var(--color-text-secondary);
+}
+
+.name-form__actions {
+  margin-top: var(--space-3);
+  gap: var(--space-2);
+}
+
 /* Enter result (design.md §4, text-input e Validação): rótulo acima, ações à direita do campo, ajuda e erro abaixo. */
 .enter-form {
   display: grid;
@@ -1308,4 +1375,51 @@ a.step-map__item--current:hover {
   padding-top: var(--space-3);
   border-top: var(--border-width-default) solid var(--color-border-divider);
   color: var(--color-text-secondary);
+}
+/* Professions & languages (SCR-WEB-010; ui-design da FEAT-012): um sheet-field por campo, empilhados. */
+.sheet-fields {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.sheet-field__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Linhas com --space-2 de padding vertical, separadas pelo divisor. */
+.sheet-field__entry {
+  display: grid;
+  padding: var(--space-2) 0;
+}
+
+.sheet-field__entry + .sheet-field__entry {
+  border-top: var(--border-width-default) solid var(--color-border-divider);
+}
+
+/* O nome digitado quebra na largura do card. */
+.sheet-field__name {
+  overflow-wrap: anywhere;
+}
+
+.sheet-field__origin {
+  color: var(--color-text-muted);
+}
+
+.sheet-field__empty,
+.sheet-field__later,
+.sheet-field__pending .typography-meta {
+  color: var(--color-text-secondary);
+}
+
+/* Idioma pendente de outra etapa (language-pending): a caixa tracejada de pendência, depois dos idiomas ganhos. */
+.sheet-field__pending {
+  display: grid;
+  gap: var(--space-0-5);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width-default) dashed var(--color-border-control);
+  border-radius: var(--radius-md);
 }

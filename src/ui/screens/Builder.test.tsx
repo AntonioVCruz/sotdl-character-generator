@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCharacterSession, createRulesLoader, type CharacterSession, type Repository } from '../../app'
 import { impact } from '../../engine'
+import corePack from '../../../packs/sotdl.core.json'
 import { slotElementId } from '../builder/copy'
 import { ImpactDialog } from '../builder/ImpactDialog'
 import { useRoute } from '../router'
@@ -2390,5 +2391,633 @@ describe('Story step: Write and Roll all undecided (FEAT-010)', () => {
     await storySettled(session, saved, 1)
     expect(TABLE_KEYS.map((key) => saved[0].decisions[key])).toMatchObject(TABLE_KEYS.map(() => ({ mode: 'rolled', rolls: 1 })))
     expect(saved[0].decisions[MADNESS]).toEqual(madness())
+  })
+})
+// FEAT-012 T6 (SCR-WEB-009, SCR-WEB-010, SCR-WEB-007, SCR-WEB-003): o pacote real, servido pelo mesmo `fetch` falso, porque
+// o AC-11 e o AC-12 citam o Dwarf, a Background 12 e 13 e o Human (como o src/engine/core-view.test.ts). Os nomes digitados
+// são inventados (P22).
+files['/packs/sotdl.core.json'] = corePack
+
+describe('Story and Professions & languages: languages granted by a result (FEAT-012)', () => {
+  afterEach(cleanup)
+
+  const CORE = 'sotdl.core'
+  const HATRED = 'ancestry=dwarf/hated-creature'
+  const BACKGROUND = 'ancestry=dwarf/background'
+  const LANGUAGE = `${BACKGROUND}=13/language`
+  const NAME = `${LANGUAGE}=secret-language/name`
+  const DWARF_TABLES = [HATRED, 'ancestry=dwarf/age', 'ancestry=dwarf/build', 'ancestry=dwarf/appearance', BACKGROUND, 'ancestry=dwarf/personality']
+  const NAMED = "Thieves' Hand"
+  const RENAMED = 'Lantern Cant'
+  const HELP = 'Type its name, as you and your GM decide. Up to 100 characters.'
+  const LIMIT = "You've reached the limit. Text past 100 characters isn't kept."
+  const EMPTY = "Type a name first. Spaces alone don't count."
+  const TOO_LONG = 'Use a name of 100 characters or fewer.'
+  const LATER = 'Or decide later: it stays in Open decisions.'
+  const OPTIONS = ['Common Tongue', 'Dark Speech', 'Dwarfish', 'Elvish', 'High Archaic', 'Trollish', 'Secret Language', 'Dead Languages']
+  const REASON = 'Every table in this step has a result.'
+
+  /** O Dwarf do core escolhido (ou a ancestralidade dada), com as decisões dadas (no formato gravado). */
+  function dwarf(decisions: Record<string, unknown> = {}, ancestry = 'ancestry:dwarf') {
+    const document = stored({ ancestry }, [CORE])
+    return { ...document, decisions: { ...document.decisions, ...decisions } }
+  }
+  const entry = (value: string) => ({ mode: 'chosen', value, book: CORE })
+  const language = (id: string) => ({ mode: 'chosen', value: `language:${id}` })
+  const named = (text = NAMED) => ({ mode: 'written', text })
+  /** A Background 13 com o Secret Language e, se dado, o nome. */
+  const secret = (name?: string) =>
+    dwarf({ [BACKGROUND]: entry('13'), [LANGUAGE]: language('secret-language'), ...(name !== undefined && { [NAME]: named(name) }) })
+
+  const background = () => card('Dwarf Background')
+  const languages = () => within(background()).getByRole('radiogroup', { name: 'Extra language' })
+  const option = (name: string) => within(languages()).getByRole('radio', { name: `${name} CORE p.10` }) as HTMLInputElement
+  const box = () => document.getElementById(slotElementId(LANGUAGE))!
+  const nameField = () => within(background()).getByRole('textbox', { name: 'Secret Language name' }) as HTMLInputElement
+  const nameBlock = () => document.getElementById(`${slotElementId(NAME)}-result`)
+  const action = (name: string) => within(background()).getByRole('button', { name })
+  const chips = (scope: Element) => [...scope.querySelectorAll('.effect-chip')].map((chip) => chip.textContent)
+  const main = () => screen.getByRole('main')
+  const aside = () => screen.getByRole('complementary', { name: 'Summary' })
+  const gained = () => aside().querySelector('.live-summary__languages')?.textContent
+  /** O nome acessível de uma opção da grade de idiomas, pelos ids do `aria-labelledby`. */
+  const labelOf = (radio: Element) =>
+    (radio.getAttribute('aria-labelledby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ')
+  const dialogColumn = (dialog: HTMLElement, name: string) => within(dialog).getByRole('heading', { level: 3, name }).parentElement!
+
+  async function story(options: Parameters<typeof setup>[0]) {
+    const result = setup(options)
+    renderBuilder('story')
+    await screen.findByRole('region', { name: 'Dwarf Background' })
+    return result
+  }
+
+  it('FR-DEC-010, FR-DEC-013, FR-DEC-011, FR-STEP-015: with the Background 13 chosen, the card shows "Language +1 (choose)" and the Extra language box below the result column, outside it, with the eight options in order, Common Tongue and Dwarfish disabled as "already yours", the typed ones enabled, nothing marked and the footer (grant-chips, language-open)', async () => {
+    const { session } = await story({ document: dwarf({ [BACKGROUND]: entry('13') }) })
+    const decide = vi.spyOn(session, 'decide')
+    const column = resultColumn(BACKGROUND)!
+    expect(chips(column)).toEqual(['Language +1 (choose)'])
+
+    // A caixa: fora da coluna, depois dela, no corpo do cartão; sem papel nem nome; alvo do `?slot=`; sem as classes da coluna.
+    const subdecision = box()
+    expect(column.contains(subdecision)).toBe(false)
+    expect(subdecision.parentElement!.className).toBe('roll-card__body')
+    expect(column.compareDocumentPosition(subdecision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(subdecision.className).toBe('subdecision language-box')
+    expect(subdecision.getAttribute('tabindex')).toBe('-1')
+    expect(subdecision.hasAttribute('role')).toBe(false)
+    expect(subdecision.hasAttribute('aria-labelledby')).toBe(false)
+    expect(subdecision.querySelector('[class*="roll-result"]')).toBeNull()
+
+    // A pergunta é um `p` em label, que nomeia o grupo (C9).
+    const question = within(subdecision).getByText('Extra language')
+    expect(question.tagName).toBe('P')
+    expect(question.className).toBe('typography-label')
+    expect(languages().getAttribute('aria-labelledby')).toBe(question.id)
+    expect(languages().hasAttribute('aria-label')).toBe(false)
+
+    // As oito opções na ordem do pacote, nome e selo pelo `aria-labelledby`; o motivo fora do nome, por `aria-describedby`.
+    const radios = within(languages()).getAllByRole('radio') as HTMLInputElement[]
+    expect(radios.map(labelOf)).toEqual(OPTIONS.map((name) => `${name} CORE p.10`))
+    expect(radios.map((radio) => radio.disabled)).toEqual([true, false, true, false, false, false, false, false])
+    for (const name of ['Common Tongue', 'Dwarfish']) {
+      expect(describedBy(option(name))).toEqual(['already yours'])
+      expect(option(name).closest('label')!.textContent).toBe(`${name}CORE p.10 · already yours`)
+      expect(option(name).closest('label')!.hasAttribute('data-disabled')).toBe(true)
+    }
+    for (const name of ['Elvish', 'Secret Language', 'Dead Languages']) {
+      expect(option(name).hasAttribute('aria-describedby')).toBe(false)
+      expect(option(name).closest('label')!.hasAttribute('data-focus-ring')).toBe(true)
+    }
+    expect(radios.some((radio) => radio.checked)).toBe(false)
+    expect(within(subdecision).getByText(LATER)).toBeTruthy()
+
+    // A pendência sai da lista não-tabela da etapa: está no cartão.
+    expect(main().querySelector('.fallback-list')).toBeNull()
+    expect(within(main()).getByText('1 of 7 decided')).toBeTruthy()
+    expect(within(main()).getByText('6 open')).toBeTruthy()
+
+    // O desabilitado não chama comando.
+    await userEvent.click(option('Dwarfish'))
+    expect(decide).not.toHaveBeenCalled()
+  })
+
+  it('FR-STEP-015, FR-DEC-010: the Background 12 shows "Profession +1 (Artisan)" after the effects, opens no slot, and Write grants nothing (grant-chips)', async () => {
+    await story({ document: dwarf({ [BACKGROUND]: entry('12') }) })
+    expect(chips(resultColumn(BACKGROUND)!)).toEqual(['Profession +1 (Artisan)'])
+    expect(within(background()).queryByRole('radiogroup', { name: 'Extra language' })).toBeNull()
+    expect(within(main()).getByText('1 of 6 decided')).toBeTruthy()
+    cleanup()
+
+    await story({ document: dwarf({ [BACKGROUND]: { mode: 'written', text: 'Raised among tinkers.', book: CORE } }) })
+    expect(chips(background())).toEqual([])
+    expect(within(background()).queryByRole('radiogroup', { name: 'Extra language' })).toBeNull()
+  })
+
+  it('FR-DEC-010, NFR-REL-001 (AC-11): choosing Elvish decides on click before the save ends, with the focus kept on the radio; the box turns solid with "Decided.", the chip says Elvish, and Gained so far lists it; the same value calls no command (language-decided)', async () => {
+    const { session, control, saved } = await story({ document: dwarf({ [BACKGROUND]: entry('13') }), holdSave: true })
+    const decide = vi.spyOn(session, 'decide')
+    await userEvent.click(option('Elvish'))
+
+    expect(decide).toHaveBeenCalledWith(LANGUAGE, 'language:elvish')
+    expect(option('Elvish').checked).toBe(true)
+    expect(option('Elvish').closest('label')!.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true')
+    expect(box().className).toBe('subdecision language-box subdecision--decided')
+    expect(within(box()).getByText('Decided.')).toBeTruthy()
+    expect(within(box()).queryByText(LATER)).toBeNull()
+    expect(chips(resultColumn(BACKGROUND)!)).toEqual(['Language +1 (Elvish)'])
+    expect(gained()).toBe('Common Tongue (speak), Dwarfish (speak, read, write), Elvish (speak)')
+    expect(within(main()).getByText('2 of 7 decided')).toBeTruthy()
+    expect(document.activeElement).toBe(option('Elvish'))
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(option('Elvish'))
+
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[LANGUAGE]).toEqual({ mode: 'chosen', value: 'language:elvish', logged: 1 })
+    expect(document.activeElement).toBe(option('Elvish'))
+
+    await userEvent.click(option('Elvish'))
+    expect(decide).toHaveBeenCalledTimes(1)
+  })
+
+  it('FR-CHAR-010, NFR-REL-001 (AC-11): when the saves fail, the chosen language and the name stay with the frame alert, and the end of each save does not move the focus', async () => {
+    const { session, control, saved } = await story({ document: dwarf({ [BACKGROUND]: entry('13') }), holdSave: true, failSave: true })
+    await userEvent.click(option('Secret Language'))
+    expect(option('Secret Language').checked).toBe(true)
+    expect(nameField().value).toBe('')
+    control.release()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Your last choice wasn't saved/)
+    await act(async () => {})
+    await nextFrame()
+    expect(document.activeElement).toBe(option('Secret Language'))
+
+    control.hold()
+    await userEvent.type(nameField(), NAMED)
+    await userEvent.click(action('Use this name'))
+    expect(within(nameBlock()!).getByText(NAMED)).toBeTruthy()
+    await vi.waitFor(() => expect(document.activeElement).toBe(nameBlock()))
+    control.release()
+    await vi.waitFor(() => expect(session.getSnapshot()).toMatchObject({ save: 'failed' }))
+    await act(async () => {})
+    await nextFrame()
+    expect(screen.getByRole('alert').textContent).toMatch(/Your last choice wasn't saved/)
+    expect(document.activeElement).toBe(nameBlock())
+    expect(box().className).toContain('subdecision--decided')
+    expect(saved).toEqual([])
+  })
+
+  it('FR-DEC-017, FR-CHG-002: switching the language with no name decided applies directly: the new option is marked, the open name slot of Secret Language goes away, and the focus stays on the radio (language-switch)', async () => {
+    const { session, saved } = await story({ document: secret() })
+    expect(nameField()).toBeTruthy()
+    await userEvent.click(option('Elvish'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(option('Elvish').checked).toBe(true)
+    expect(option('Secret Language').checked).toBe(false)
+    expect(within(background()).queryByRole('textbox')).toBeNull()
+    expect(document.getElementById(slotElementId(NAME))).toBeNull()
+    await storySettled(session, saved, 1)
+    expect(document.activeElement).toBe(option('Elvish'))
+  })
+
+  it('FR-DEC-017, FR-CHG-001, FR-CHG-004, FR-CHG-009, FR-CHG-018: Secret Language → Elvish with the name decided opens the by-language dialog with the name set aside; Keep returns the focus to the radio with Secret Language still marked; Apply marks Elvish with the focus on it; going back restores the name (by-language, applied-language)', async () => {
+    const { session, saved, repository } = await story({ document: secret(NAMED) })
+    await userEvent.click(option('Elvish'))
+    let dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { level: 2 }).textContent).toBe('Change your extra language from Secret Language to Elvish?')
+    expect(dialogColumn(dialog, 'Current').textContent).toBe('CurrentSecret LanguageCORE p.10')
+    expect(dialogColumn(dialog, 'New').textContent).toBe('NewElvishCORE p.10')
+    const setAside = within(dialog).getByRole('list', { name: 'Will be set aside' })
+    expect(items(setAside)).toEqual([`Secret Language name${NAMED}`])
+    const [line] = within(setAside).getAllByRole('listitem')
+    expect(line.querySelector('.decision-line > span')!.textContent).toBe('Secret Language name')
+    expect(line.querySelector('.written-text')!.textContent).toBe(NAMED)
+    expect(line.querySelector('.typography-badge')).toBeNull()
+    expect(within(dialog).getByText(IMPACT_D40)).toBeTruthy()
+    expect(within(dialog).queryByRole('list', { name: 'Will be restored' })).toBeNull()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep current language' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await vi.waitFor(() => expect(document.activeElement).toBe(option('Elvish')))
+    expect(option('Secret Language').checked).toBe(true)
+    expect(within(nameBlock()!).getByText(NAMED)).toBeTruthy()
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await userEvent.click(option('Elvish'))
+    dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply new language' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(option('Elvish').checked).toBe(true)
+    expect(nameBlock()).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(option('Elvish')))
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[NAME]).toMatchObject({ mode: 'written', text: NAMED, setAside: true })
+
+    // A volta ao Secret Language é só restauração, com o nome.
+    await userEvent.click(option('Secret Language'))
+    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { level: 2 }).textContent).toBe('Change your extra language from Elvish to Secret Language?')
+    expect(items(within(dialog).getByRole('list', { name: 'Will be restored' }))).toEqual([`Secret Language name${NAMED}`])
+    expect(within(dialog).queryByRole('list', { name: 'Will be set aside' })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply new language' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(within(nameBlock()!).getByText(NAMED)).toBeTruthy()
+    await vi.waitFor(() => expect(document.activeElement).toBe(option('Secret Language')))
+  })
+
+  it('FR-DEC-017, FR-CHG-001, FR-CHG-003, FR-CHG-004, FR-CHG-005: Choose → Choose of the Background with Elvish decided shows the chips in Current and New and sets aside "Extra language: Elvish"; Apply focuses the entry used; choosing 13 again restores it; with Secret Language named, the name line depends on Extra language', async () => {
+    const { session, saved } = await story({ document: dwarf({ [BACKGROUND]: entry('13'), [LANGUAGE]: language('elvish') }) })
+    await userEvent.click(entryRadio('Dwarf Background', '2 CORE p.19'))
+    let dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { level: 2 }).textContent).toBe('Change Dwarf Background from 13 to 2?')
+    expect(chips(dialogColumn(dialog, 'Current'))).toEqual(['Language +1 (Elvish)'])
+    expect(chips(dialogColumn(dialog, 'New'))).toEqual([])
+    const setAside = within(dialog).getByRole('list', { name: 'Will be set aside' })
+    expect(items(setAside)).toEqual(['Extra language: Elvish'])
+    const [line] = within(setAside).getAllByRole('listitem')
+    expect(line.querySelector('.typography-badge')!.textContent).toBe('Elvish')
+    expect(line.querySelector('.decision-line > span')!.textContent).toBe('Extra language: Elvish')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply new result' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.getElementById(slotElementId(LANGUAGE))).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(entryRadio('Dwarf Background', '2 CORE p.19')))
+    await storySettled(session, saved, 1)
+
+    await userEvent.click(entryRadio('Dwarf Background', '13 CORE p.19'))
+    dialog = await screen.findByRole('dialog')
+    expect(chips(dialogColumn(dialog, 'New'))).toEqual(['Language +1 (Elvish)'])
+    expect(items(within(dialog).getByRole('list', { name: 'Will be restored' }))).toEqual(['Extra language: Elvish'])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply new result' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(option('Elvish').checked).toBe(true)
+    await vi.waitFor(() => expect(document.activeElement).toBe(entryRadio('Dwarf Background', '13 CORE p.19')))
+    cleanup()
+
+    // Com o Secret Language nomeado: o chip com o idioma, nunca o nome digitado; as duas linhas, a do nome com "depends on".
+    await story({ document: secret(NAMED) })
+    expect(chips(resultColumn(BACKGROUND)!)).toEqual(['Language +1 (Secret Language)'])
+    await userEvent.click(entryRadio('Dwarf Background', '2 CORE p.19'))
+    dialog = await screen.findByRole('dialog')
+    expect(chips(dialogColumn(dialog, 'Current'))).toEqual(['Language +1 (Secret Language)'])
+    expect(items(within(dialog).getByRole('list', { name: 'Will be set aside' }))).toEqual([
+      'Extra language: Secret Language',
+      `Secret Language name${NAMED}depends on Extra language`,
+    ])
+  })
+
+  it('FR-DEC-009, FR-DEC-010: with Secret Language chosen, the name slot opens inside the box below the grid, with its label, help, limit, live region and "Use this name"; at 100 characters the help says the limit (name-open)', async () => {
+    const { session, repository } = await story({ document: secret() })
+    const write = vi.spyOn(session, 'write')
+    expect(chips(resultColumn(BACKGROUND)!)).toEqual(['Language +1 (Secret Language)'])
+    const container = document.getElementById(slotElementId(NAME))!
+    expect(container.getAttribute('tabindex')).toBe('-1')
+    expect(box().contains(container)).toBe(true)
+    expect(languages().compareDocumentPosition(container) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // A caixa continua tracejada, com o rodapé de pendência, até o nome.
+    expect(box().className).toBe('subdecision language-box')
+    expect(within(box()).getByText(LATER)).toBeTruthy()
+
+    // Campo pelo `<label>` (C9), ajuda pelo `aria-describedby`, limite no campo, sem placeholder.
+    const field = nameField()
+    expect(field.tagName).toBe('INPUT')
+    expect(field.id).toBe(`${slotElementId(NAME)}-field`)
+    expect(field.getAttribute('maxlength')).toBe('100')
+    expect(field.hasAttribute('placeholder')).toBe(false)
+    expect(field.hasAttribute('aria-label')).toBe(false)
+    expect(field.value).toBe('')
+    expect(describedBy(field)).toEqual([HELP])
+    expect(within(container).getByText('Secret Language name').tagName).toBe('LABEL')
+    expect(action('Use this name').className).toContain('button-primary')
+    expect(within(background()).queryByRole('button', { name: 'Cancel' })).toBeNull()
+    const region = container.querySelector('.name-form [aria-live="polite"]')!
+    expect(region.textContent).toBe('')
+    expect(container.querySelector('[class*="roll-result"]')).toBeNull()
+
+    await userEvent.click(field)
+    await userEvent.paste('a'.repeat(101))
+    expect(nameField().value).toHaveLength(100)
+    expect(describedBy(nameField())).toEqual([`${HELP} ${LIMIT}`])
+    expect(nameField().getAttribute('aria-invalid')).toBeNull()
+    await userEvent.keyboard('{Backspace}')
+    expect(describedBy(nameField())).toEqual([HELP])
+    expect(write).not.toHaveBeenCalled()
+    expect(repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-009, FR-DEC-021, NFR-ACC-001: an empty name is refused in the live region already in the form, by the click with the focus kept on "Use this name" and by Enter with the focus kept on the field; the text stays and nothing is saved (name-refused)', async () => {
+    const { session, repository } = await story({ document: secret() })
+    const write = vi.spyOn(session, 'write')
+    const region = document.getElementById(slotElementId(NAME))!.querySelector('.name-form [aria-live="polite"]')!
+    expect(region.textContent).toBe('')
+
+    await userEvent.type(nameField(), '   ')
+    const use = action('Use this name')
+    await userEvent.click(use)
+    expect(write).toHaveBeenCalledWith(NAME, '   ')
+    await vi.waitFor(() => expect(region.textContent).toBe(EMPTY))
+    expect(document.getElementById(slotElementId(NAME))!.querySelector('.name-form [aria-live="polite"]')).toBe(region)
+    expect(region.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true')
+    expect(nameField().getAttribute('aria-invalid')).toBe('true')
+    expect(describedBy(nameField())).toEqual([HELP, EMPTY])
+    expect(nameField().value).toBe('   ')
+    expect(document.activeElement).toBe(use)
+    await nextFrame()
+    expect(document.activeElement).toBe(use)
+
+    // A próxima edição tira a mensagem; Enter no campo envia, e o foco fica no campo.
+    await userEvent.type(nameField(), ' ')
+    expect(region.textContent).toBe('')
+    expect(nameField().getAttribute('aria-invalid')).toBeNull()
+    await userEvent.keyboard('{Enter}')
+    expect(write).toHaveBeenLastCalledWith(NAME, '    ')
+    await vi.waitFor(() => expect(region.textContent).toBe(EMPTY))
+    expect(document.activeElement).toBe(nameField())
+    await nextFrame()
+    expect(document.activeElement).toBe(nameField())
+    expect(repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-009, NFR-ACC-001: a name over 100 characters, only possible with the field limit removed, is refused by the command with its message in the live region, and nothing is saved (name-refused)', async () => {
+    const { session, repository } = await story({ document: secret() })
+    const write = vi.spyOn(session, 'write')
+    const region = document.getElementById(slotElementId(NAME))!.querySelector('.name-form [aria-live="polite"]')!
+    // O `maxLength` impede o caso pela tela: o atributo sai do campo só aqui, para a recusa do comando chegar à tela.
+    nameField().removeAttribute('maxlength')
+    await userEvent.click(nameField())
+    await userEvent.paste('a'.repeat(101))
+    expect(nameField().value).toHaveLength(101)
+    await userEvent.click(action('Use this name'))
+    expect(write).toHaveBeenCalledWith(NAME, 'a'.repeat(101))
+    await vi.waitFor(() => expect(region.textContent).toBe(TOO_LONG))
+    expect(nameField().getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(action('Use this name'))
+    expect(repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-009, FR-LOG-003, NFR-REL-001 (AC-11): "Use this name" shows the name block before the save ends, read from its label, with "Change name" and "Undo name"; the box turns solid; the focus goes to the block and stays when the save ends (name-decided)', async () => {
+    const { session, control, saved } = await story({ document: secret(), holdSave: true })
+    await userEvent.type(nameField(), `  ${NAMED} `)
+    await userEvent.click(action('Use this name'))
+
+    const block = nameBlock()!
+    expect(block.getAttribute('tabindex')).toBe('-1')
+    expect(block.textContent).toBe(`Secret Language name${NAMED}`)
+    expect(within(block).getByText('Secret Language name').tagName).toBe('P')
+    expect(within(block).getByText(NAMED).className).toContain('name-box__text')
+    expect(document.getElementById(slotElementId(NAME))!.querySelector('[class*="roll-result"]')).toBeNull()
+    expect(action('Change name').className).toContain('button-secondary')
+    expect(action('Undo name').className).toContain('button-secondary')
+    expect(within(background()).queryByRole('textbox')).toBeNull()
+    expect(box().className).toBe('subdecision language-box subdecision--decided')
+    expect(within(box()).getByText('Decided.')).toBeTruthy()
+    // O nome nunca vai para o chip.
+    expect(chips(resultColumn(BACKGROUND)!)).toEqual(['Language +1 (Secret Language)'])
+    expect(gained()).toBe(`Common Tongue (speak), Dwarfish (speak, read, write), ${NAMED} · Secret Language (speak)`)
+    await vi.waitFor(() => expect(document.activeElement).toBe(block))
+    expect(saved).toEqual([])
+
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[NAME]).toEqual({ mode: 'written', text: NAMED, logged: 1 })
+    expect(document.activeElement).toBe(nameBlock())
+  })
+
+  it('FR-DEC-009, FR-DEC-018: "Change name" opens the form in place with the name, the focus and the caret at the end; Cancel and the same name go back to "Change name" without a command; empty is refused with the form open; another name replaces it and focuses the block (name-again)', async () => {
+    const { session, saved } = await story({ document: secret(NAMED) })
+    const write = vi.spyOn(session, 'write')
+    await userEvent.click(action('Change name'))
+    expect(nameField().value).toBe(NAMED)
+    expect(document.activeElement).toBe(nameField())
+    expect(nameField().selectionStart).toBe(NAMED.length)
+    expect(action('Use this name').className).toContain('button-primary')
+    expect(action('Cancel').className).toContain('button-secondary')
+
+    await userEvent.click(action('Cancel'))
+    expect(within(nameBlock()!).getByText(NAMED)).toBeTruthy()
+    await vi.waitFor(() => expect(document.activeElement).toBe(action('Change name')))
+
+    await userEvent.click(action('Change name'))
+    await userEvent.type(nameField(), ' ')
+    await userEvent.click(action('Use this name'))
+    expect(nameBlock()).not.toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(action('Change name')))
+    expect(write).not.toHaveBeenCalled()
+
+    await userEvent.click(action('Change name'))
+    await userEvent.clear(nameField())
+    await userEvent.click(action('Use this name'))
+    await vi.waitFor(() => expect(within(background()).getByText(EMPTY)).toBeTruthy())
+    expect(nameField().value).toBe('')
+    expect(action('Cancel')).toBeTruthy()
+
+    await userEvent.type(nameField(), RENAMED)
+    await userEvent.click(action('Use this name'))
+    expect(within(nameBlock()!).getByText(RENAMED)).toBeTruthy()
+    await vi.waitFor(() => expect(document.activeElement).toBe(nameBlock()))
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[NAME]).toEqual({ mode: 'written', text: RENAMED, logged: 1 })
+  })
+
+  it('FR-DEC-009, FR-DEC-011, FR-LOG-007: "Undo name" brings the empty field back with the focus on it; the box is dashed again, the name is open in Open decisions, and the language leaves Gained so far (name-undone)', async () => {
+    // O nome gravado com o seu `logged`, como todo documento desde a FEAT-011: a marca do clique é consumida quando ele muda.
+    const withName = secret(NAMED)
+    const { session, saved } = await story({ document: { ...withName, decisions: { ...withName.decisions, [NAME]: { ...named(), logged: 7 } } } })
+    expect(gained()).toContain(NAMED)
+    await userEvent.click(action('Undo name'))
+    expect(nameField().value).toBe('')
+    await vi.waitFor(() => expect(document.activeElement).toBe(nameField()))
+    expect(box().className).toBe('subdecision language-box')
+    expect(within(box()).getByText(LATER)).toBeTruthy()
+    expect(within(aside()).getByRole('link', { name: /^Secret Language name\s*Story · Dwarf Background 13$/ })).toBeTruthy()
+    expect(gained()).toBe('Common Tongue (speak), Dwarfish (speak, read, write)')
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[NAME]).toBeUndefined()
+    expect(document.activeElement).toBe(nameField())
+  })
+
+  it('FR-DEC-023, FR-DEC-010, NFR-ACC-001 (AC-9): Roll all that draws the Background 13 opens the Extra language box unrolled, announces "Still open in this step: Extra language." at the end, and takes the focus to the reason (roll-all-grant)', async () => {
+    // Hatred d20: 5; Age 3d6: 3 + 5 + 2; Build: 1 + 1 + 1; Appearance: 6 + 6 + 6; Background d20: 13; Personality: 2 + 2 + 2.
+    const random = sequence([4, 2, 4, 1, 0, 0, 0, 5, 5, 5, 12, 1, 1, 1])
+    const { session, saved } = await story({ document: dwarf(), random })
+    await userEvent.click(within(main()).getByRole('button', { name: 'Roll all undecided · 6' }))
+
+    const announcement = main().querySelector('.roll-all [role="status"]')!
+    expect(announcement.textContent).toBe(
+      'Rolled 6 tables. Dwarf Hatred: 5–6 Beastmen. Dwarf Age: 8–12. Dwarf Build: 3. Dwarf Appearance: 16–18. Dwarf Background: 13. Dwarf Personality: 5–6. Still open in this step: Extra language.',
+    )
+    expect(chips(resultColumn(BACKGROUND)!)).toEqual(['Language +1 (choose)'])
+    expect((within(languages()).getAllByRole('radio') as HTMLInputElement[]).some((radio) => radio.checked)).toBe(false)
+    expect(within(main()).getByText('6 of 7 decided')).toBeTruthy()
+    expect(within(main()).getByText('1 open')).toBeTruthy()
+    expect(within(main()).getByRole('button', { name: 'Roll all undecided' }).hasAttribute('disabled')).toBe(true)
+    expect(within(aside()).getByRole('link', { name: /^Extra language\s*Story · Dwarf Background 13$/ })).toBeTruthy()
+    await vi.waitFor(() => expect(document.activeElement).toBe(within(main()).getByText(REASON)))
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[LANGUAGE]).toBeUndefined()
+    expect(random).toHaveBeenCalledTimes(14)
+  })
+
+  it('FR-FLOW-010, FR-FLOW-011: Open decisions names the language slot "Extra language" and the name slot "{Language} name", both resolved in "Story · Dwarf Background 13"; their ?slot= opens the Story with the focus on the box or on the name slot (open-decision-labels)', async () => {
+    setup({ document: dwarf({ [BACKGROUND]: entry('13') }) })
+    await goTo('#/')
+    await goTo('#/characters/c1/ancestry')
+    render(<Routed />)
+    await stepTitle("What is your character's ancestry?")
+    const link = within(aside()).getByRole('link', { name: /^Extra language\s*Story · Dwarf Background 13$/ })
+    expect(link.getAttribute('href')).toBe(`#/characters/c1/story?slot=${encodeURIComponent(LANGUAGE)}`)
+    await userEvent.click(link)
+    await stepTitle("What is your character's story?")
+    await nextFrame()
+    expect(document.activeElement).toBe(box())
+    cleanup()
+
+    setup({ document: secret() })
+    await goTo('#/')
+    await goTo(`#/characters/c1/story?slot=${encodeURIComponent(NAME)}`)
+    render(<Routed />)
+    await stepTitle("What is your character's story?")
+    expect(within(aside()).getByRole('link', { name: /^Secret Language name\s*Story · Dwarf Background 13$/ })).toBeTruthy()
+    await nextFrame()
+    expect(document.activeElement).toBe(document.getElementById(slotElementId(NAME)))
+  })
+
+  it('FR-CONT-016, FR-CHG-012: in the open notice, the language choice and the name of slots no longer generated show "Extra language: {Language}" and "{Language} name" with the name, from their log entries (open-notice-languages)', async () => {
+    const at = '2026-01-01T00:00:00.000Z'
+    const step = { id: 'step:story', name: 'Story' }
+    const source = { book: CORE, abbr: 'CORE', page: 10 }
+    const secretLanguage = { id: 'language:secret-language', name: 'Secret Language' }
+    const origin = { id: 'table:dwarf-background', name: 'Dwarf Background' }
+    const log = [
+      { id: 1, at, kind: 'decision', slot: LANGUAGE, slotKind: 'choose-entity', step, origin, mode: 'chosen', subject: null, source, result: { entity: secretLanguage } },
+      { id: 2, at, kind: 'decision', slot: NAME, slotKind: 'name', step, origin: secretLanguage, mode: 'written', subject: secretLanguage, source, result: { text: NAMED } },
+    ]
+    const document = { ...dwarf({ [LANGUAGE]: { ...language('secret-language'), logged: 1 }, [NAME]: { ...named(), logged: 2 } }), log }
+    setup({ document })
+    renderBuilder()
+    await stepTitle("What is your character's ancestry?")
+    const notice = within(main()).getByText(NOTICE_TITLE).closest('.inline-alert') as HTMLElement
+    const list = within(notice).getByRole('list', { name: 'Set aside, because the current rules no longer have them:' })
+    const lines = within(list).getAllByRole('listitem')
+    expect(lines.map((line) => line.querySelector('.decision-line > span')!.textContent)).toEqual(['Extra language: Secret Language', 'Secret Language name'])
+    expect(lines[0].querySelector('.typography-badge')!.textContent).toBe('Secret Language')
+    expect(lines[1].querySelector('.written-text')!.textContent).toBe(NAMED)
+    expect(lines[1].querySelector('.typography-badge')).toBeNull()
+  })
+
+  it('FR-STEP-012, FR-FLOW-011: "Decide now" adds "Also open: Extra language." when the Background 13 has no language, and its link goes to the first table not decided, else to the language box (decide-now-open)', async () => {
+    const keys: Record<string, string> = { [HATRED]: '1-2', 'ancestry=dwarf/appearance': '3-4', [BACKGROUND]: '13' }
+    const all = Object.fromEntries(DWARF_TABLES.map((key) => [key, entry(keys[key] ?? '3')]))
+    const withoutHatred = Object.fromEntries(Object.entries(all).filter(([key]) => key !== HATRED))
+    const cases: [Record<string, unknown>, string, string | undefined][] = [
+      [all, '6 of 6 decided. Also open: Extra language. Go to Story', LANGUAGE],
+      [withoutHatred, '5 of 6 decided. Also open: Extra language. Go to Story', HATRED],
+      [{ ...all, [LANGUAGE]: language('elvish') }, '6 of 6 decided. Go to Story', undefined],
+    ]
+    for (const [decisions, text, slot] of cases) {
+      setup({ document: dwarf(decisions) })
+      renderBuilder()
+      await stepTitle("What is your character's ancestry?")
+      const line = within(main()).getByText(/ of 6 decided\./)
+      expect(line.textContent).toBe(text)
+      expect(within(line).getByRole('link', { name: 'Go to Story' }).getAttribute('href')).toBe(
+        `#/characters/c1/story${slot ? `?slot=${encodeURIComponent(slot)}` : ''}`,
+      )
+      cleanup()
+    }
+  })
+
+  describe('Professions & languages step (AC-12)', () => {
+    const PROVISIONAL = "Rolling or choosing your two starting professions isn't available yet."
+    async function professionsLanguages(document: unknown) {
+      const result = setup({ document })
+      renderBuilder('professions-languages')
+      await stepTitle('What languages and professions does your character have?')
+      return result
+    }
+    const field = (name: string) => within(main()).getByRole('region', { name })
+    const list = (name: string) => within(field(name)).queryByRole('list', { name })
+
+    it('FR-STEP-020, FR-STEP-015: with the Dwarf and the Background 13 with Elvish, the body comes from the step fields: Professions empty with the provisional text, then Languages with what each one does and where it came from; no counter (default)', async () => {
+      await professionsLanguages(dwarf({ [BACKGROUND]: entry('13'), [LANGUAGE]: language('elvish') }))
+      expect(main().querySelector('.step-header__eyebrow')!.textContent).toBe('Step 4 of 8')
+      expect(main().querySelector('.step-header__rule')!.textContent).toBe(
+        'Your ancestry and some of your story results give you languages and professions. Each one shows where it came from. CORE p.23',
+      )
+      expect(main().querySelector('.step-header__counters')).toBeNull()
+      // Um `sheet-field` por campo, na ordem do pacote: `section` nomeada pelo `h2`, com a lista nomeada por ele (C9).
+      expect(within(main()).getAllByRole('region').map((region) => within(region).getByRole('heading', { level: 2 }).textContent)).toEqual([
+        'Professions',
+        'Languages',
+      ])
+      for (const name of ['Professions', 'Languages']) {
+        expect(field(name).tagName).toBe('SECTION')
+        expect(field(name).getAttribute('aria-labelledby')).toBe(within(field(name)).getByRole('heading', { level: 2 }).id)
+      }
+      expect(within(field('Professions')).getByText('None yet.')).toBeTruthy()
+      expect(within(field('Professions')).getByText(PROVISIONAL)).toBeTruthy()
+      expect(list('Professions')).toBeNull()
+      expect(list('Languages')!.getAttribute('aria-labelledby')).toBe(field('Languages').getAttribute('aria-labelledby'))
+      expect(items(list('Languages')!)).toEqual(['Common TongueSpeakDwarf', 'DwarfishSpeak, read and writeDwarf', 'ElvishSpeakDwarf Background 13'])
+      expect(within(main()).queryByText("There's nothing to decide in this step yet.")).toBeNull()
+      expect(main().querySelector('.fallback-list')).toBeNull()
+      expect(main().querySelector('.sheet-fields [aria-label]')).toBeNull()
+    })
+
+    it('FR-STEP-021, FR-FLOW-009, FR-FLOW-011 (UC-007 4a): with the Background 13 and no language, the list ends with the pending line and its link, the header says "1 language still open in Story", and the link opens the Story with the focus on the box (language-pending)', async () => {
+      setup({ document: dwarf({ [BACKGROUND]: entry('13') }) })
+      await goTo('#/')
+      await goTo('#/characters/c1/professions-languages')
+      render(<Routed />)
+      await stepTitle('What languages and professions does your character have?')
+      expect(items(list('Languages')!)).toEqual([
+        'Common TongueSpeakDwarf',
+        'DwarfishSpeak, read and writeDwarf',
+        'Extra languageNot chosen yet. From Dwarf Background 13. Choose it in Story',
+      ])
+      expect(main().querySelector('.step-header__counters')!.textContent).toBe('1 language still open in Story')
+      const link = within(field('Languages')).getByRole('link', { name: 'Choose it in Story' })
+      expect(link.getAttribute('href')).toBe(`#/characters/c1/story?slot=${encodeURIComponent(LANGUAGE)}`)
+      await userEvent.click(link)
+      await stepTitle("What is your character's story?")
+      await nextFrame()
+      expect(document.activeElement).toBe(box())
+    })
+
+    it('FR-STEP-021, FR-DEC-009: with Secret Language not named, the pending line is the name, with "Name it in Story"; named, the line shows the typed name and the language (language-pending, default)', async () => {
+      await professionsLanguages(secret())
+      expect(items(list('Languages')!).slice(2)).toEqual(['Secret Language nameNot named yet. From Dwarf Background 13. Name it in Story'])
+      expect(within(field('Languages')).getByRole('link', { name: 'Name it in Story' }).getAttribute('href')).toBe(
+        `#/characters/c1/story?slot=${encodeURIComponent(NAME)}`,
+      )
+      expect(main().querySelector('.step-header__counters')!.textContent).toBe('1 language still open in Story')
+      cleanup()
+
+      await professionsLanguages(secret(NAMED))
+      expect(items(list('Languages')!).slice(2)).toEqual([`${NAMED} · Secret LanguageSpeakDwarf Background 13`])
+      expect(main().querySelector('.step-header__counters')).toBeNull()
+    })
+
+    it('FR-STEP-015: with the Background 12, Artisan is in Professions with its origin, above the provisional text (professions)', async () => {
+      await professionsLanguages(dwarf({ [BACKGROUND]: entry('12') }))
+      expect(items(list('Professions')!)).toEqual(['ArtisanDwarf Background 12'])
+      expect(within(field('Professions')).queryByText('None yet.')).toBeNull()
+      expect(within(field('Professions')).getByText(PROVISIONAL)).toBeTruthy()
+      expect(items(list('Languages')!)).toEqual(['Common TongueSpeakDwarf', 'DwarfishSpeak, read and writeDwarf'])
+    })
+
+    it('FR-STEP-020, FR-STEP-018: with the Human, Common Tongue from Human, no profession, and the language-or-profession slot once in the fallback list with its provisional text, after the fields; the header counts it (human)', async () => {
+      await professionsLanguages(dwarf({}, 'ancestry:human'))
+      expect(items(list('Languages')!)).toEqual(['Common TongueSpeakHuman'])
+      expect(within(field('Professions')).getByText('None yet.')).toBeTruthy()
+      expect(within(main()).getAllByText('Extra language or profession')).toHaveLength(1)
+      expect(within(main()).getAllByText("You can't make this choice here yet. It stays in Open decisions.")).toHaveLength(1)
+      expect(field('Languages').compareDocumentPosition(main().querySelector('.fallback-list')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(main().querySelector('.step-header__counters')!.textContent).toBe('Chosen 0 of 11 open')
+    })
   })
 })

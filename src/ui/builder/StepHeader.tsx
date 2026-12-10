@@ -5,11 +5,13 @@ import { PillCounter } from '../parts'
 import { SourceBadge } from './parts'
 
 /** `step-header` (FR-FLOW-009): regime, pergunta, linha de regra com página e contadores. */
-export function StepHeader({ step, steps, slots, rules, titleRef }: {
+export function StepHeader({ step, steps, slots, rules, elsewhere = [], titleRef }: {
   step: StepView
   steps: StepView[]
   slots: SlotView[]
   rules: Rules
+  /** Pendências de outra etapa que esta mostra, uma pílula pendente cada (ui-design da FEAT-012: idiomas pendentes). */
+  elsewhere?: string[]
   /** Alvo do foco ao chegar à etapa por navegação dentro do app (ui-design da FEAT-001, Builder frame focus). */
   titleRef?: Ref<HTMLHeadingElement>
 }) {
@@ -33,16 +35,19 @@ export function StepHeader({ step, steps, slots, rules, titleRef }: {
           {rule} {provenance?.page !== undefined && <SourceBadge provenance={provenance} />}
         </p>
       )}
-      {(step.total > 0 || step.status === 'done') && (
+      {(step.total > 0 || step.status === 'done' || elsewhere.length > 0) && (
         <p className="step-header__counters">
           {step.total > 0 ? (
             <PillCounter done={step.open === 0}>{counter}</PillCounter>
           ) : (
             // Etapa `done` só com vaga opcional (ui-design da FEAT-008, Contadores).
-            <PillCounter done>Nothing required</PillCounter>
+            step.status === 'done' && <PillCounter done>Nothing required</PillCounter>
           )}
           {step.open > 0 && <PillCounter>{`${step.open} open`}</PillCounter>}
           {adjusted && <PillCounter done>Adjustment used</PillCounter>}
+          {elsewhere.map((text) => (
+            <PillCounter key={text}>{text}</PillCounter>
+          ))}
         </p>
       )}
     </div>

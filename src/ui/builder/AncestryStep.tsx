@@ -4,7 +4,7 @@ import { Button, Label, Radio, RadioGroup } from 'react-aria-components'
 import type { CharacterSession, Snapshot } from '../../app'
 import { ancestryDetail, formatNumber, preview, toOpenDecision, type CharacterView, type SlotView, type StepView } from '../../engine'
 import { href } from '../router'
-import { decisionTitle, formatValue, lockReason, slotElementId, statusLabel, tablesIn } from './copy'
+import { alsoOpen, decisionTitle, formatValue, lockReason, pendingIn, slotElementId, statusLabel, tablesIn } from './copy'
 import { Eyebrow, SourceBadge, TypeBadge } from './parts'
 
 type Ready = Extract<Snapshot, { status: 'ready' }>
@@ -290,13 +290,16 @@ function DecideNow({ snapshot, session, ancestryId, nameOf }: {
             (candidate): candidate is Extract<SlotView, { kind: 'table' }> => candidate.kind === 'table' && candidate.stepId === slot.stepId,
           )
           const open = tables.find((candidate) => !candidate.decided)
+          // decide-now-open (ui-design da FEAT-012): as pendências da etapa abaixo dessas tabelas, como a vaga de idioma.
+          const below = pendingIn(step, view.slots).filter((candidate) => tables.some((table) => candidate.key.startsWith(`${table.key}=`)))
           return (
             <div key={`tables-${step.id}`} className="decide-now__elsewhere">
               <p className="typography-label">{tablesIn(tables.length, step.name)}</p>
               <p className="typography-meta">{tables.map((table) => table.table.name).join(', ')}</p>
               <p className="typography-meta">
-                {`${tables.filter((table) => table.decided).length} of ${tables.length} decided. `}
-                {link(step, open?.key)}
+                {`${tables.filter((table) => table.decided).length} of ${tables.length} decided.`}
+                {`${alsoOpen(below.map((candidate) => decisionTitle(toOpenDecision(candidate), nameOf)))} `}
+                {link(step, (open ?? below[0])?.key)}
               </p>
             </div>
           )

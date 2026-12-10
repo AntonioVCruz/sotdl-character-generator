@@ -364,4 +364,25 @@ for (const width of [320, 412]) {
     const segment = await tabIntoPartlyCovered(page, roll)
     expect.soft(segment.bottom, 'Story: segmento "Roll" da Dwarf Age acima da região fixa').toBeLessThanOrEqual(segment.dockTop)
   })
+
+  // FEAT-012 (C18): as opções da grade de idiomas da Background 13 desenham o anel no rótulo (`data-focus-ring`). O alvo é
+  // a primeira opção habilitada (o Common Tongue é "already yours"), onde o Tab entra no grupo sem marcada.
+  test(`NFR-ACC-001 (FEAT-012): at ${width} px, tabbing into an Extra language option of the Dwarf Background 13 partly under the fixed builder dock brings it entirely above the dock`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(!testInfo.project.name.startsWith('mobile'), 'A região fixa só existe abaixo de --bp-md (projetos de celular).')
+    await page.setViewportSize({ width, height: 568 })
+
+    await toDwarfStory(page)
+    const background = page.getByRole('region', { name: 'Dwarf Background' })
+    await page.getByRole('radiogroup', { name: 'Dwarf Background', exact: true }).getByText('Choose', { exact: true }).click()
+    const grid = page.getByRole('radiogroup', { name: 'Dwarf Background Choose a result.' })
+    await grid.getByText('13', { exact: true }).click()
+    await expect(grid.getByRole('radio', { name: /^13 CORE p\.19$/ })).toBeChecked()
+    const languages = background.getByRole('radiogroup', { name: 'Extra language', exact: true })
+    await expect(languages.getByRole('radio', { name: 'Common Tongue CORE p.10', exact: true })).toBeDisabled()
+    const darkSpeech = languages.getByRole('radio', { name: 'Dark Speech CORE p.10', exact: true })
+    const option = await tabIntoPartlyCovered(page, darkSpeech)
+    expect.soft(option.bottom, 'Story: opção "Dark Speech" acima da região fixa').toBeLessThanOrEqual(option.dockTop)
+  })
 }
