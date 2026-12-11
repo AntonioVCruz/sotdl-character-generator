@@ -35,6 +35,6 @@
       Um spec novo (`e2e/languages.spec.ts`), só com Choose (sem sorteio): o caminho do AC-13 e o caso do axe na Story com a subdecisão e na Professions & languages, com o contorno do Firefox do `docs/scaffold-notes.md` onde o localizador por nome e o axe se cruzam (C23); o AC-14, Apply e Keep. Seletores pela tabela C1 do ui-design.
       Pronto quando: `npx playwright test e2e/languages.spec.ts --retries=0 --workers=1 --repeat-each=3` e `npx playwright test e2e/story.spec.ts --retries=0 --workers=1 --repeat-each=10` verdes nos 5 projetos (C13).
 
-- [ ] T8 — Verificação (design §6)
+- [x] T8 — Verificação (design §6)
       Todos os critérios do §6 demonstrados; `npm run typecheck`, `npm run lint`, `npm test`, `npm run packs:check`, `npm run build` e `npx playwright test --retries=0 --workers=1` verdes; nenhuma asserção mudada fora do §7 (do design e do ui-design); o CI do push verde, sem linha de flaky.
       Pronto quando: tudo acima passa, e o tasks.md tem as caixas marcadas.
