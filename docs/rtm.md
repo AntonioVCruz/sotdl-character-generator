@@ -1,6 +1,6 @@
 # Matriz de rastreabilidade de requisitos (RTM)
 
-> Fonte: `docs/srs.md` (v1.3), `docs/use-cases.md` · Última atualização: 2026-12-09
+> Fonte: `docs/srs.md` (v1.3.1), `docs/use-cases.md` · Última atualização: 2026-12-11
 > As colunas Design, Plan e Test são preenchidas pelas etapas seguintes, cada uma só na sua coluna: arquitetura e design detalhado (Design), planejamento (Plan), verificação (Test). Sempre acrescentar, nunca sobrescrever.
 
 | Req ID | Requisito (curto) | Prioridade | Status | Origem | Caso(s) de uso | Design ref | Plan ref | Test ref |
@@ -113,7 +113,7 @@
 | FR-STEP-012 | Exibir um cartão para cada tabela de história da ancestralidade, com Roll, Choose e Write | Must | Active | SCR-09 | UC-006 | features/FEAT-009-decide-a-table/technical-design.md, features/FEAT-009-decide-a-table/ui-design.md, features/FEAT-010-write-and-roll-all/technical-design.md, features/FEAT-010-write-and-roll-all/ui-design.md | FEAT-009, FEAT-010 | features/FEAT-009-decide-a-table/acceptance-report.md (partial), features/FEAT-010-write-and-roll-all/acceptance-report.md (partial) |
 | FR-STEP-013 | Oferecer na etapa Story a escolha da Hated Creature em grade, com as faixas do d20 | Must | Active | SCR-09 | UC-006 | features/FEAT-009-decide-a-table/technical-design.md, features/FEAT-009-decide-a-table/ui-design.md | FEAT-009 | features/FEAT-009-decide-a-table/acceptance-report.md |
 | FR-STEP-014 | Oferecer a rolagem desse efeito no próprio cartão, com Roll e "Enter result" | Must | Active | Entrevista de requisitos | UC-006, UC-008 | features/FEAT-009-decide-a-table/technical-design.md, features/FEAT-009-decide-a-table/ui-design.md | FEAT-009 | features/FEAT-009-decide-a-table/acceptance-report.md |
-| FR-STEP-015 | Adicioná-la ao personagem com a origem do resultado | Must | Active | P28 | UC-006 | features/FEAT-012-professions-and-languages/technical-design.md, features/FEAT-012-professions-and-languages/ui-design.md | FEAT-012 | features/FEAT-012-professions-and-languages/acceptance-report.md |
+| FR-STEP-015 | Adicioná-la ao personagem com a origem do resultado | Must | Active | P28 | UC-006 | features/FEAT-012-professions-and-languages/technical-design.md, features/FEAT-012-professions-and-languages/ui-design.md | FEAT-012, FEAT-013 | features/FEAT-012-professions-and-languages/acceptance-report.md |
 | FR-STEP-016 | Oferecer duas vagas de profissão, cada uma com Roll d6 + d20, Choose e "Trade for a… | Must | Active | SCR-10, D36 | UC-007 | _TBD_ | FEAT-032 | _TBD_ |
 | FR-STEP-017 | Oferecer falar um idioma novo ou ler um idioma que o personagem já fala | Must | Active | SCR-10 | UC-007 | _TBD_ | FEAT-032 | _TBD_ |
 | FR-STEP-018 | Oferecer essa vaga na etapa Professions & languages | Must | Active | D22 | UC-007 | _TBD_ | FEAT-016 | _TBD_ |
