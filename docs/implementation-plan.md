@@ -1,13 +1,14 @@
 # Plano de implementação: Gerador de personagens SotDL
 
-> Status: Aprovado · Última atualização: 2026-12-09
-> Entradas: `docs/srs.md` v1.3 · `docs/use-cases.md` · `docs/architecture.md` (ADR-001 a 010) · `docs/ux-foundations.md` (com `docs/design.md`). Todas presentes.
+> Status: Aprovado · Última atualização: 2026-12-11
+> Entradas: `docs/srs.md` v1.3.1 · `docs/use-cases.md` · `docs/architecture.md` (ADR-001 a 010) · `docs/ux-foundations.md` (com `docs/design.md`). Todas presentes.
 > Emenda de 2026-11-16: emenda 4 da FEAT-009 (technical-design §2 e §8) e D40 (suspender e restaurar em vez de desfazer). Fatias alteradas: FEAT-002, 009, 010, 011, 012, 013, 016, 019, 020, 024, 029, 030. Ordem de construção sem mudança.
 > Emenda de 2026-11-17: pendências do aceite da FEAT-009 (`8b72dbc`), sem escopo novo. Fatias alteradas: FEAT-005, 016, 024. Ordem de construção, FRs e telas sem mudança.
 > Emenda de 2026-11-17 (emenda 2 do technical-design da FEAT-011, §8): FR-CHG-014 passa da FEAT-011 para a FEAT-019, por depender da camada de ajustes; blocos e telas da FEAT-011 completados. Fatias alteradas: FEAT-011, 019. Ordem de construção sem mudança.
 > Emenda de 2026-11-24: achado 2 do aceite da FEAT-011 (`368c33f`) e pendências do technical-design da FEAT-011 (§8). As partes da FR-DEC-016, FR-DEC-018 e FR-CHG-019 que ficaram fora da FEAT-011 (§6 do design) ganham dono; pendências para o design da FEAT-004 e da FEAT-019. Fatias alteradas: FEAT-002, 004, 010, 011, 012, 019. Ordem de construção e telas sem mudança.
 > Emenda de 2026-11-24 (technical-design da FEAT-010, §8, emenda 1; D11 e SRS v1.3): a FEAT-010 fica com o Write e o "Roll all undecided"; a FR-DEC-014 (Should desde a v1.3) e o filtro das tabelas aguardando da FR-DEC-023 vão para a FEAT-024; a FR-DEC-010, a FR-STEP-015 e a FR-CONT-008 (parcial: concessões) vão para a FEAT-012, com duas pendências do design da FEAT-010. Fatias alteradas: FEAT-010, 012, 024. Ordem de construção sem mudança; posição 6 renomeada.
 > Emenda de 2026-12-09 (technical-design da FEAT-012, §8, emenda 1, com a emenda do design de 2026-12-09; D1, D2 e D4 do design): a FEAT-012 passa a "Idiomas e concessões por resultado", com os idiomas do core (os dois de nome digitado, Secret Language e Dead Languages), a concessão por resultado e a subdecisão de entrada; as vagas de profissão, a rolagem encadeada e as ligações entre tabelas vão para a FEAT-032 "Vagas de profissão", nova. As duas pendências da FEAT-010 saem da linha da FEAT-012, respondidas no design dela. Fatias alteradas: FEAT-012, 032. Ordem de construção: FEAT-032 na posição 8; as seguintes descem uma.
+> Emenda de 2026-12-11: três pendências da FEAT-012, sem escopo novo. (i) Entradas com o SRS v1.3.1 (emenda 2 do technical-design da FEAT-012, §8: nota na FR-DEC-009). (ii) Grafo do §4: FEAT-032 → FEAT-016, porque o `language-or-profession` do Human precisa da vaga de profissão, e FEAT-032 → FEAT-017, porque a Background 2 do Clockwork concede uma profissão sem entrada fixa (technical-design da FEAT-012, §8, "Para a FEAT-016 e a FEAT-017"). (iii) FEAT-013 com a FR-STEP-015 (parcial: itens de resultado) e o UC-006, por decisão do usuário sobre o achado menor 1 do aceite da FEAT-012 (`e1482ea`): o `entryGrantSchema` só concede idioma e profissão, e o item da Dwarf Background 14 pede um `kind` de concessão novo. Fatias alteradas: FEAT-013. Ordem de construção e telas sem mudança.
 
 ## 1. Visão geral
 
@@ -56,7 +57,7 @@ O caminho mínimo de ponta a ponta, publicado.
 | FEAT-010 | Write e "Roll all undecided" | FR-DEC-003, 021; FR-DEC-023 (parcial: sem tabelas aguardando); FR-DEC-016 (parcial: Roll all undecided); FR-DEC-018 (parcial: Write); FR-STEP-012 (parcial: Write); FR-LOG-003 | UC-005, UC-006 | SCR-WEB-009 | `engine.evaluate`, `engine.impact`, `content`, `app`, `ui`, `e2e/` | Decisões |
 | FEAT-011 | Mudança a montante: diálogo de impacto que suspende e restaura (D40), rerrolagem, troca de modo, troca de ancestralidade, versão nova do pacote; entradas de log de desfeito, de suspensão e de restauração | FR-CHG-001 a 006, 008 a 012, 018 (parcial: sem ajuste ligado), 019 (parcial: sem exportação); FR-DEC-015, 017; FR-DEC-018 (parcial: sem Write); FR-DEC-016 (parcial: Reroll e troca de modo); FR-STEP-005; FR-LOG-007; FR-CONT-015, 016 | UC-010 | SCR-WEB-007, SCR-WEB-003, SCR-WEB-009 | `engine.impact`, `app`, `content`, `ui`, `e2e/` | Decisões, decisões guardadas (`earlier`, marca `setAside`), log |
 | FEAT-012 | Idiomas e concessões por resultado: idiomas do core com os dois de nome digitado (Secret Language e Dead Languages), a concessão por resultado e a subdecisão de entrada, a Background 12 e 13 do Dwarf (profissão e idioma concedidos), a lista de idiomas e de profissões da Professions & languages. | FR-STEP-015, 020, 021; FR-DEC-010; FR-DEC-009 (parcial: idiomas de nome digitado); FR-DEC-013 (parcial: idiomas); FR-CONT-008 (parcial: concessões de entrada) | UC-005, UC-006, UC-007 | SCR-WEB-009, SCR-WEB-010 | `content`, `engine.evaluate`, `app`, `ui`, `packs/`, `e2e/` | Idiomas, Common Professions (faixas e Artisan), Background 12 e 13 |
-| FEAT-013 | Riqueza e equipamento. Inclui os efeitos das entradas 14 e 20 do Background do Dwarf (item e dinheiro). | FR-STEP-022, 023, 024; FR-CALC-012 | UC-008 | SCR-WEB-011 | `engine.evaluate` | Estilo de vida, pacotes de equipamento |
+| FEAT-013 | Riqueza e equipamento. Inclui os efeitos das entradas 14 e 20 do Background do Dwarf (item e dinheiro). | FR-STEP-022, 023, 024; FR-CALC-012; FR-STEP-015 (parcial: itens de resultado) | UC-006, UC-008 | SCR-WEB-011 | `engine.evaluate` | Estilo de vida, pacotes de equipamento |
 | FEAT-014 | Coisa interessante | FR-STEP-026, 027 | UC-009 | SCR-WEB-008 | `dice`, `engine.evaluate` | Tabelas de coisa interessante |
 | FEAT-015 | Roleplaying e Review | FR-STEP-029, 030, 031; FR-FLOW-015, 016, 017; FR-CHAR-012; FR-LOG-008 | UC-011 | SCR-WEB-017, SCR-WEB-018 | `app`, `ui` | `text`, decisões abertas |
 | FEAT-016 | Human do core completo: +1 em atributo, idioma ou profissão aleatória, tabelas de história do Human (impressas 12 e 13). O design põe no §7 o escopo do `getByText('Decided.')` do `e2e/ancestry.spec.ts` (perto da linha 193): o teste roda com Human escolhido, e quando o Human ganhar vagas `table` a linha "{d} of {n} decided." do Decide now passa a casar com esse localizador (C1, C7). | FR-STEP-008, 018; FR-CONT-003 (parcial) | UC-003, UC-004, UC-005, UC-007 | SCR-WEB-005, SCR-WEB-009, SCR-WEB-010 | `packs/`, `engine.evaluate` | Pacote do core |
@@ -177,6 +178,8 @@ graph LR
     f11 --> f4
     f8 --> f16
     f12 --> f16
+    f32 --> f16
+    f32 --> f17
     f8 --> f17
     f9 --> f17
     f9 --> f16
