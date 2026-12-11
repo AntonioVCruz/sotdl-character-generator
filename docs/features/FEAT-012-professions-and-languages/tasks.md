@@ -31,7 +31,7 @@
       Pelo `ui-design.md`: a subdecisão de idioma e o campo do nome no cartão da tabela, com "already yours" desabilitado; os chips de concessão; as listas de idiomas e de profissões pela `step.fields`, com a linha pendente e o atalho; os rótulos de Open decisions e do diálogo; o destino de foco do `appliedTarget`. Sai o texto provisório da T3. Entrada nos estados pela mudança do snapshot (D11 da FEAT-007; C2). Seletores e nomes pela tabela C1 do ui-design; se ela mudar ajudantes de `e2e/` (ex.: `card()` com `exact: true`), a mudança vai aqui, conforme o §7 do ui-design.
       Pronto quando: os testes do AC-11 e do AC-12 passam no `Builder.test.tsx`, com a gravação retida e com `save-failed`; `npx playwright test e2e/story.spec.ts e2e/impact.spec.ts e2e/builder-dock.spec.ts --retries=0 --workers=1` verde nos 5 projetos.
 
-- [ ] T7 — E2E do fluxo crítico 1 com idiomas e o foco do Choose → Choose (design §6, AC-13, AC-14, AC-15; ADR-008 fluxo 1; UC-006 3, UC-007 4, 4a)
+- [x] T7 — E2E do fluxo crítico 1 com idiomas e o foco do Choose → Choose (design §6, AC-13, AC-14, AC-15; ADR-008 fluxo 1; UC-006 3, UC-007 4, 4a)
       Um spec novo (`e2e/languages.spec.ts`), só com Choose (sem sorteio): o caminho do AC-13 e o caso do axe na Story com a subdecisão e na Professions & languages, com o contorno do Firefox do `docs/scaffold-notes.md` onde o localizador por nome e o axe se cruzam (C23); o AC-14, Apply e Keep. Seletores pela tabela C1 do ui-design.
       Pronto quando: `npx playwright test e2e/languages.spec.ts --retries=0 --workers=1 --repeat-each=3` e `npx playwright test e2e/story.spec.ts --retries=0 --workers=1 --repeat-each=10` verdes nos 5 projetos (C13).
 
