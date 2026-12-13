@@ -1,6 +1,6 @@
 # Especificação de Requisitos de Software: Gerador de personagens SotDL
 
-> Versão: 1.3.2 · Status: Finalizado · Última atualização: 2026-12-12
+> Versão: 1.3.3 · Status: Finalizado · Última atualização: 2026-12-13
 > Sintaxe dos requisitos: EARS, em português — "Quando ⟨evento⟩, o sistema deve ⟨resposta⟩"; "Enquanto ⟨estado⟩, o sistema deve …"; "Onde ⟨recurso⟩, o sistema deve …"; "Se ⟨situação indesejada⟩, então o sistema deve …"; ubíquo: "O sistema deve …"
 
 ## Histórico de revisões
@@ -15,6 +15,7 @@
 | 1.3 | 2026-11-24 | Antônio Cruz | Emenda da FEAT-010 (technical-design §8, D2 e D11): FR-DEC-014 passa de Must a Should, com a nota "Não ocorre com o conteúdo do MVP"; nota na FR-CHG-018 sobre a validade da decisão escrita. O texto de nenhum requisito muda. 235 FR. |
 | 1.3.1 | 2026-12-09 | Antônio Cruz | Emenda 2 da FEAT-012 (technical-design §8, D3, com a emenda do design de 2026-12-09): nota na FR-DEC-009 sobre os idiomas de nome digitado do core (Secret Language e Dead Languages). O texto de nenhum requisito muda. 235 FR. |
 | 1.3.2 | 2026-12-12 | Antônio Cruz | Emenda 2 da FEAT-032 (technical-design §8, com a emenda do design de 2026-12-12). Só notas: FR-FLOW-004 (etapa bloqueada), FR-DEC-009 (o "nunca desabilita" vale para a escolha de falar), FR-DEC-011 (subdecisão sem opção disponível), FR-DEC-013 (posse de idioma por habilidade; entrada que pede especialidade), FR-STEP-019 (o que é renomear) e FR-CHG-018 (validade da decisão de troca). O texto de nenhum requisito muda. 235 FR. |
+| 1.3.3 | 2026-12-13 | Antônio Cruz | Emenda 5 da FEAT-032 (technical-design §8, emenda do design de 2026-12-13; D9, decisão do usuário). Só uma nota, na FR-DEC-006: o Reroll de uma rolagem encadeada. O texto de nenhum requisito muda. 235 FR. |
 
 ## 1. Introdução
 
@@ -228,7 +229,7 @@ Navegador moderno, em computador e celular (largura a partir de 390px, SCR-16). 
 | FR-DEC-003 | Quando a tabela for de rolagem com escolha permitida, o sistema deve oferecer também o modo Write. | Must | Active | SCR-09. |
 | FR-DEC-004 | Quando a tabela for de rolagem prescrita, o sistema deve oferecer "Enter result" junto de Roll. | Must | Active | D30. |
 | FR-DEC-005 | Quando o usuário rolar, o sistema deve sortear cada dado da expressão de forma independente e uniforme e combiná-los como a tabela publica. | Must | Active | 3d6 são três dados. Sem semente nem auditoria da aleatoriedade (lição 1). |
-| FR-DEC-006 | Quando a tabela usar rolagens encadeadas, o sistema deve rolar cada etapa na tabela que a etapa anterior indicar. | Must | Active | Ex.: d6 do tipo e d20 na tabela do tipo (SCR-08, SCR-10). |
+| FR-DEC-006 | Quando a tabela usar rolagens encadeadas, o sistema deve rolar cada etapa na tabela que a etapa anterior indicar. | Must | Active | Ex.: d6 do tipo e d20 na tabela do tipo (SCR-08, SCR-10). No Reroll, quando a etapa anterior volta a indicar a mesma tabela, ela é rolada de novo, e o resultado anterior dela vai ao log como desfeito (FR-DEC-015). Quando indica outra tabela, que já tem um resultado guardado e válido, ele é restaurado, sem rolar (FR-CHG-018). Nota da v1.3.3. |
 | FR-DEC-007 | Quando um resultado for obtido, o sistema deve exibir o valor, os dados, a tabela, o cálculo com cada modificador, o resultado e os seus efeitos mecânicos. | Must | Active | Wireframe §4 (cartão de rolagem). |
 | FR-DEC-008 | Quando o resultado for uma entrada sem texto, o sistema deve exibir "No text added for this entry" com a faixa e a página. | Must | Active | D35, P22. Botão "Add text" fora do MVP (P9a). |
 | FR-DEC-009 | Quando o usuário rolar ou escolher uma entrada cujo nome não vem no pacote, o sistema deve oferecer um campo para o usuário digitar o nome. | Must | Active | D36. No Choose, escolhe-se a faixa. Nome em branco conta como decisão aberta. Vale também para os idiomas de nome digitado do core, Secret Language e Dead Languages (p.10): o jogador digita o nome (aparado; em branco conta como decisão aberta); pode haver mais de um de cada, distinguidos pelo idioma e pelo nome; o "already yours" (FR-DEC-013) nunca desabilita um idioma de nome digitado como opção; nas escolhas de leitura, eles aparecem pelo nome. Nota da v1.3.1. O "nunca desabilita" vale para a escolha de falar, em que pode haver mais de um; nas de leitura, cada um aparece pelo nome, é um idioma só, e o "already yours" vale para ele. Nota da v1.3.2. |
