@@ -1,7 +1,7 @@
 # UI Design: FEAT-012 — Idiomas e concessões por resultado
 
 > Feature de: `docs/implementation-plan.md` · Par com: `technical-design.md`
-> Telas: SCR-WEB-009, SCR-WEB-010, SCR-WEB-007, SCR-WEB-003 (Decide now) e a moldura · Modo: por feature, re-verificado depois da emenda do `design.md` (`ddb3340`) · Status: Verified · Data: 2026-12-09
+> Telas: SCR-WEB-009, SCR-WEB-010, SCR-WEB-007, SCR-WEB-003 (Decide now) e a moldura · Modo: por feature, re-verificado depois das emendas do `design.md` (`ddb3340`, `70cb1af`) · Status: Verified · Data: 2026-12-09
 
 Autoridade: `docs/design.md` e `docs/tokens.json`. Todo valor visual abaixo é token (`--…`) ou classe `.typography-*`; breakpoints pelos `@custom-media` da FEAT-007. Ícones Lucide, decorativos com `aria-hidden`. Texto da interface em inglês, sem texto dos livros (P22); o nome de idioma digitado de exemplo é o do AC-4, inventado: "Thieves' Hand". Este documento acrescenta e troca estados das telas da FEAT-007 a FEAT-011, sem editá-las. Fora desta feature: as vagas de profissão, o campo "Name" das profissões, a troca por idioma e o renomear (FEAT-032); o `language-or-profession` do Human (FEAT-016); a profissão da família do *Only Human* (FEAT-005); as concessões do mestre (FEAT-019); as tabelas aguardando (FEAT-024).
 
@@ -476,6 +476,7 @@ Uma escalação para a ux-foundations, da revisão do usuário de 2026-12-09 (de
 - **`range-grid` de entidade e controle do `subdecision`** (`design.md` §4):
   - **O que faltava:** o §4 descrevia o `range-grid` só como grade de faixas, e o `subdecision` com "controle pequeno"; a subdecisão de idioma usa a grade para escolher uma entidade, com o nome e o selo da opção, sem faixa (C3).
   - **Situação:** aplicada (`ddb3340`): a variante de entidade no `range-grid` e "o controle da vaga" no `subdecision`. Na mesma emenda, o §9 passa a dizer que a E10 da FEAT-009 aponta a FEAT-032 desde `f87fba9` (era nota sem emenda aqui). Re-verificadas a SCR-WEB-009 (language-open, language-decided, name-open, name-decided), que conforma sem mudança no desenho, e a SCR-WEB-010, que não usa a grade nem o `subdecision`.
+  - **Re-verificação de 2026-12-12** (`70cb1af`: a tabela de nomes traz `names`; na variante de entidade, a opção que a regra impede aparece desabilitada com o motivo), sem mudança no desenho. Na SCR-WEB-009, language-open, language-decided, language-switch e roll-all-grant conformam: a vaga é de falar, em que a regra não impede nenhum idioma, e só o "already yours" desabilita, com o motivo em texto. name-open, name-refused, name-decided, name-again e name-undone conformam: o campo é o da vaga do nome de um idioma, não o "Name" de uma tabela com `names`. grant-chips, a SCR-WEB-010, a SCR-WEB-007 e a SCR-WEB-003 não usam a grade.
 
 - **Para a T6** (além do §3.4): as vagas filhas de concessão saem da lista não-tabela do `TablesStep`; o `appliedTarget` devolve `null` na `choose-entity` com `of: 'language'`; o caso do `builder-dock.spec.ts` da grade de idiomas (C18); `overflow-wrap: anywhere` nos textos com nome digitado (bloco, lista, resumo, diálogo).
 - **Para a T7:** a medida a 320 px ([roll-all-grant](#roll-all-grant), notas responsivas), além do AC-13 e do AC-14.
