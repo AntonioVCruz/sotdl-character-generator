@@ -521,7 +521,7 @@
         "engine.SlotView name of profession, optional, com printed, filha da vaga table (Background 12); app.session.write(key, text, { approved }) e clear(key) (FEAT-032 technical-design §3.2 a §3.4, D3)"
       ],
       "conformance": {
-        "result": "escalation-pending",
+        "result": "pass",
         "corrections": [
           "Re-verificado em 2026-11-16 contra o design.md e a ux-foundations emendados (E10, E11 e caixa de valor; 9c5db16, 095362b): caixa de valor com altura de linha --font-size-4xl, agora como o design.md §4, não mais correção; grade das tabelas de história só com faixa e página, sem o campo Name (E10), sem tratamento provisório; A5.1 (E11) sem efeito na tela; nome acessível da grade composto pelo h2 e pelo rótulo (\"Dwarf Age Choose a result.\", C9); sem token nem componente novo",
           "FEAT-011 (2026-11-17): decided-locked e dependents-blocked saem; tabela decidida com Reroll (button-secondary, já no design.md §4) e troca de modo; sem token nem componente novo",
@@ -531,13 +531,12 @@
           "FEAT-012 (2026-12-09): subdecisão de idioma (subdecision) abaixo da coluna de resultado, na largura do cartão, com range-grid de entidade (nome e selo, sem faixa, porque a vaga não é tabela) e \"already yours\" desabilitado com o motivo por aria-describedby (P31, C9); os idiomas de nome digitado nunca desabilitados (D3); campo do nome (text-input) com o limite de 100 no campo e as recusas pela região viva (D-ERR); chips de concessão no effect-chip; a frase \"Still open in this step: …\" no anúncio do Roll all; sem token nem componente novo",
           "Emenda de 2026-12-09 (revisão do usuário de 2026-12-09, decisão B): re-verificado contra o design.md emendado (ddb3340): o range-grid de entidade da subdecisão de idioma (nome e selo, sem faixa) é agora a variante do design.md §4, e o subdecision tem o controle da vaga; language-open, language-decided, name-open e name-decided conformam, sem mudança no desenho; sem token, componente, estado nem texto novo",
           "Emenda de 2026-12-12 (emenda 4 do technical-design da FEAT-032): re-verificado contra o design.md emendado (70cb1af): a grade das tabelas de história (to-decide, chosen) continua sem o campo Name, porque nenhuma traz names; na subdecisão de idioma (language-open, language-decided, language-switch, roll-all-grant), a regra não impede nenhuma opção da vaga de falar, e só o \"already yours\" desabilita; conformam, sem mudança no desenho",
-          "FEAT-032 (2026-12-13): o ofício da Artisan numa caixa sólida abaixo do resultado da Background 12, opcional, fora dos contadores; o chip continua com o nome do pacote; sem componente novo; o checkbox pede token (E13)"
+          "FEAT-032 (2026-12-13): o ofício da Artisan numa caixa sólida abaixo do resultado da Background 12, opcional, fora dos contadores; o chip continua com o nome do pacote; sem componente novo; o checkbox pede token (E13)",
+          "Emenda de 2026-12-13 (E13 do ui-design da FEAT-032, decisão do usuário, alternativa A): re-verificado contra o design.md emendado (8d3c319): a caixa do checkbox em --size-checkbox (size.checkbox, 18px, 40eb39d); artisan-name conforma, pelo formulário do printed-name, sem mudança no desenho; os outros estados não usam o checkbox"
         ],
-        "escalations": [
-          "E13 (FEAT-032 ui-design): a caixa de 18px do checkbox (design.md §4) não tem token; proposta: size.checkbox = 18px em tokens.json, com --size-checkbox no design.md §2 e §4; a T7 da FEAT-032 espera a emenda"
-        ]
+        "escalations": []
       },
-      "status": "escalation-pending",
+      "status": "designed",
       "designed_at": "2026-11-16"
     },
     "SCR-WEB-010": {
@@ -707,16 +706,15 @@
         "engine.OpenDecision: label, of, abilities, table, from; StepView.regime choice (FEAT-032 technical-design §3.2, §3.4)"
       ],
       "conformance": {
-        "result": "escalation-pending",
+        "result": "pass",
         "corrections": [
           "FEAT-012 (2026-12-09): step-header com pergunta e linha de regra próprias, sem regime (a etapa não tem regime no pacote) e com a pílula pendente \"{n} language still open in {Step}\"; duas listas em sheet-field (sem o \"+\" do Edit sheet), com a origem em caption muted; linha pendente em caixa tracejada com link para o ?slot=; profissões com o texto provisório no lugar das vagas (FEAT-032); a linha da SCR-WEB-010 na ux-foundations descreve a tela inteira, e o que falta está nos gaps; sem token nem componente novo",
-          "FEAT-032 (2026-12-13): as duas vagas como roll-card, com Roll, Choose e Trade for a language; grade de faixas para os tipos e as entradas, e de entidade para os idiomas; nome com o text-input e a marca do mestre com o checkbox; caixa sólida na vaga opcional e na vaga sem opção; Roll all da etapa; sai o texto provisório das profissões; sem componente novo; o checkbox pede token (E13)"
+          "FEAT-032 (2026-12-13): as duas vagas como roll-card, com Roll, Choose e Trade for a language; grade de faixas para os tipos e as entradas, e de entidade para os idiomas; nome com o text-input e a marca do mestre com o checkbox; caixa sólida na vaga opcional e na vaga sem opção; Roll all da etapa; sai o texto provisório das profissões; sem componente novo; o checkbox pede token (E13)",
+          "Emenda de 2026-12-13 (E13 do ui-design da FEAT-032, decisão do usuário, alternativa A): re-verificado contra o design.md emendado (8d3c319): a caixa do checkbox em --size-checkbox (size.checkbox, 18px, 40eb39d); profession-name-open, profession-name-refused, profession-name-again, profession-name-undone e printed-name conformam, sem mudança no desenho; os outros estados não usam o checkbox"
         ],
-        "escalations": [
-          "E13 (FEAT-032 ui-design): a caixa de 18px do checkbox (design.md §4) não tem token; proposta: size.checkbox = 18px em tokens.json, com --size-checkbox no design.md §2 e §4; a T7 da FEAT-032 espera a emenda"
-        ]
+        "escalations": []
       },
-      "status": "escalation-pending",
+      "status": "designed",
       "designed_at": "2026-12-09"
     },
     "SCR-WEB-016": {
