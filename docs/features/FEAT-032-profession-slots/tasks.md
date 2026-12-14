@@ -13,7 +13,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
       `content/schemas.ts`: a vaga raiz `table` com `trade`; `names`, `repeatable`, `abilities`, `optional` e a concessão `table`; as regras de formato; os valores `{ trade }` e `{ language, name }`; `approved`; os resultados novos do log. Tratar sem gerar vaga nova os leitores que deixam de compilar: `session.ts:250` e `evaluate.ts:674` (`'decrease' in value`), e o `tableView` com a concessão `table`.
       Pronto quando: os testes do AC-2 e os de schema do AC-17 passam (um documento e um log com cada forma nova; os testes atuais de documentos e logs, sem mudança); `npm run packs:check`, typecheck e lint verdes.
 
-- [ ] T2 — Pacote: as seis tabelas, as ligações e a Common completa (design §4)
+- [x] T2 — Pacote: as seis tabelas, as ligações e a Common completa (design §4)
       `packs/sotdl.core.json`, sem os `slots` nem o `regime` da etapa. Reconferir faixas e páginas no PDF (p.23–25) ao escrever.
       Pronto quando: os testes do AC-1 passam, salvo a etapa; a expectativa 1 (l.161) do §7 mudada; `npm run packs:check` sem id removido; typecheck e lint verdes.
 

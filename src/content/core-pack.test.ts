@@ -158,12 +158,65 @@ describe('official core pack', () => {
     ])
   })
 
-  it('FR-CONT-008, FR-STEP-015: Common Professions is a d20 choice table on p.24 with 20 single entries, only 3 named Artisan, with no field (FEAT-012 AC-1; D36)', () => {
+  it('FR-CONT-008, FR-STEP-015: Common Professions is a d20 choice table on p.24 with 20 single entries, only 3 named Artisan, six repeatable, 4 with an optional language grant (FEAT-012 AC-1; D36)', () => {
     const common = table('table:common-professions')
     expect(common).toMatchObject({ name: 'Common Professions', page: 24, dice: { count: 1, sides: 20 }, regime: 'choice' })
-    expect(common.field).toBeUndefined()
+    expect(common).toMatchObject({ field: 'professions', names: true })
     expect(Object.keys(common.entries).sort((a, b) => parseInt(a) - parseInt(b))).toEqual(Array.from({ length: 20 }, (_, i) => String(i + 1)))
-    expect(Object.entries(common.entries).filter(([, entry]) => Object.keys(entry).length > 0)).toEqual([['3', { name: 'Artisan' }]])
+    expect(Object.entries(common.entries).filter(([, entry]) => Object.keys(entry).length > 0)).toEqual([
+      ['3', { name: 'Artisan', repeatable: true }],
+      ['4', { repeatable: true, grants: { language: { kind: 'language', abilities: ['read', 'write'], optional: true } } }],
+      ['9', { repeatable: true }],
+      ['13', { repeatable: true }],
+      ['14', { repeatable: true }],
+      ['16', { repeatable: true }],
+    ])
+  })
+
+  it('FR-CONT-008, FR-DEC-006: Profession Types is a d6 choice table on p.23 whose six entries point to the six d20 tables, in the order of the book; only 1 also lets read and write a language (FEAT-032 AC-1)', () => {
+    const types = table('table:profession-types')
+    const to = (slug: string) => ({ kind: 'table', table: `table:${slug}-professions` })
+    // Sem `field` nem `names`: o tipo não é um nome de profissão.
+    expect(types).toEqual({
+      id: 'table:profession-types',
+      name: 'Profession Types',
+      page: 23,
+      dice: { count: 1, sides: 6 },
+      regime: 'choice',
+      entries: {
+        '1': { grants: { profession: to('academic'), language: { kind: 'language', abilities: ['read', 'write'] } } },
+        '2': { grants: { profession: to('common') } },
+        '3': { grants: { profession: to('criminal') } },
+        '4': { grants: { profession: to('martial') } },
+        '5': { grants: { profession: to('religious') } },
+        '6': { grants: { profession: to('wilderness') } },
+      },
+    })
+  })
+
+  it('FR-CONT-005, FR-CONT-008: the Academic, Criminal, Martial, Religious and Wilderness tables carry the verified page and ranges, as tables of names; only Religious 1–2, 3–4, 9–10 and 11–12 have a grant, and no entry has a name (FEAT-032 AC-1; D36)', () => {
+    const single = Array.from({ length: 20 }, (_, i) => String(i + 1))
+    const VERIFIED: [slug: string, name: string, page: number, keys: string[]][] = [
+      ['academic', 'Academic Professions', 24, single],
+      ['criminal', 'Criminal Professions', 24, single],
+      ['martial', 'Martial Professions', 24, ['1', '2', '3-4', '5', '6', '7', '8', '9-10', '11-12', '13-15', '16', '17-18', '19', '20']],
+      ['religious', 'Religious Professions', 25, ['1-2', '3-4', '5', '6', '7-8', '9-10', '11-12', '13', '14-16', '17-18', '19-20']],
+      ['wilderness', 'Wilderness Professions', 25, ['1', '2', '3', '4', '5-6', '7', '8-9', '10', '11', '12', '13', '14', '15-16', '17', '18', '19', '20']],
+    ]
+    const readAndWrite = { grants: { language: { kind: 'language', abilities: ['read', 'write'] } } }
+    const literate = ['1-2', '3-4', '9-10', '11-12']
+    for (const [slug, name, page, keys] of VERIFIED) {
+      const id = `table:${slug}-professions`
+      const entries = Object.fromEntries(keys.map((key) => [key, slug === 'religious' && literate.includes(key) ? readAndWrite : {}]))
+      expect(table(id)).toEqual({ id, name, page, dice: { count: 1, sides: 20 }, regime: 'choice', field: 'professions', names: true, entries })
+    }
+    // Em todo o pacote, só a Common 3 tem nome de entrada (D36), e só estas seis tabelas são de nomes.
+    const tables = book.components.flatMap((c) => c.items).filter((candidate) => isItemOf(candidate, 'table'))
+    const entryNames = tables.flatMap(({ id, entries }) => Object.entries(entries).flatMap(([key, entry]) => (entry.name === undefined ? [] : [[id, key, entry.name]])))
+    expect(entryNames).toEqual([['table:common-professions', '3', 'Artisan']])
+    expect(tables.filter((candidate) => candidate.names).map((candidate) => candidate.id)).toEqual(
+      ['academic', 'common', 'criminal', 'martial', 'religious', 'wilderness'].map((slug) => `table:${slug}-professions`),
+    )
   })
 
   it('FR-STEP-015, FR-STEP-020: the Professions & languages step gathers the professions and languages fields (FEAT-012 AC-1; D12)', () => {

@@ -151,12 +151,79 @@
           "entries": { "3": {}, "4": {}, "5-6": {}, "7-8": {}, "9-12": {}, "13-14": {}, "15-16": {}, "17": {}, "18": {} }
         },
         {
+          "id": "table:profession-types",
+          "name": "Profession Types",
+          "page": 23,
+          "dice": { "count": 1, "sides": 6 },
+          "regime": "choice",
+          "entries": {
+            "1": { "grants": { "profession": { "kind": "table", "table": "table:academic-professions" }, "language": { "kind": "language", "abilities": ["read", "write"] } } },
+            "2": { "grants": { "profession": { "kind": "table", "table": "table:common-professions" } } },
+            "3": { "grants": { "profession": { "kind": "table", "table": "table:criminal-professions" } } },
+            "4": { "grants": { "profession": { "kind": "table", "table": "table:martial-professions" } } },
+            "5": { "grants": { "profession": { "kind": "table", "table": "table:religious-professions" } } },
+            "6": { "grants": { "profession": { "kind": "table", "table": "table:wilderness-professions" } } }
+          }
+        },
+        {
+          "id": "table:academic-professions",
+          "name": "Academic Professions",
+          "page": 24,
+          "dice": { "count": 1, "sides": 20 },
+          "regime": "choice",
+          "field": "professions",
+          "names": true,
+          "entries": { "1": {}, "2": {}, "3": {}, "4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9": {}, "10": {}, "11": {}, "12": {}, "13": {}, "14": {}, "15": {}, "16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
+        },
+        {
           "id": "table:common-professions",
           "name": "Common Professions",
           "page": 24,
           "dice": { "count": 1, "sides": 20 },
           "regime": "choice",
-          "entries": { "1": {}, "2": {}, "3": { "name": "Artisan" }, "4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9": {}, "10": {}, "11": {}, "12": {}, "13": {}, "14": {}, "15": {}, "16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
+          "field": "professions",
+          "names": true,
+          "entries": { "1": {}, "2": {}, "3": { "name": "Artisan", "repeatable": true }, "4": { "repeatable": true, "grants": { "language": { "kind": "language", "abilities": ["read", "write"], "optional": true } } }, "5": {}, "6": {}, "7": {}, "8": {}, "9": { "repeatable": true }, "10": {}, "11": {}, "12": {}, "13": { "repeatable": true }, "14": { "repeatable": true }, "15": {}, "16": { "repeatable": true }, "17": {}, "18": {}, "19": {}, "20": {} }
+        },
+        {
+          "id": "table:criminal-professions",
+          "name": "Criminal Professions",
+          "page": 24,
+          "dice": { "count": 1, "sides": 20 },
+          "regime": "choice",
+          "field": "professions",
+          "names": true,
+          "entries": { "1": {}, "2": {}, "3": {}, "4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9": {}, "10": {}, "11": {}, "12": {}, "13": {}, "14": {}, "15": {}, "16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
+        },
+        {
+          "id": "table:martial-professions",
+          "name": "Martial Professions",
+          "page": 24,
+          "dice": { "count": 1, "sides": 20 },
+          "regime": "choice",
+          "field": "professions",
+          "names": true,
+          "entries": { "1": {}, "2": {}, "3-4": {}, "5": {}, "6": {}, "7": {}, "8": {}, "9-10": {}, "11-12": {}, "13-15": {}, "16": {}, "17-18": {}, "19": {}, "20": {} }
+        },
+        {
+          "id": "table:religious-professions",
+          "name": "Religious Professions",
+          "page": 25,
+          "dice": { "count": 1, "sides": 20 },
+          "regime": "choice",
+          "field": "professions",
+          "names": true,
+          "entries": { "1-2": { "grants": { "language": { "kind": "language", "abilities": ["read", "write"] } } }, "3-4": { "grants": { "language": { "kind": "language", "abilities": ["read", "write"] } } }, "5": {}, "6": {}, "7-8": {}, "9-10": { "grants": { "language": { "kind": "language", "abilities": ["read", "write"] } } }, "11-12": { "grants": { "language": { "kind": "language", "abilities": ["read", "write"] } } }, "13": {}, "14-16": {}, "17-18": {}, "19-20": {} }
+        },
+        {
+          "id": "table:wilderness-professions",
+          "name": "Wilderness Professions",
+          "page": 25,
+          "dice": { "count": 1, "sides": 20 },
+          "regime": "choice",
+          "field": "professions",
+          "names": true,
+          "entries": { "1": {}, "2": {}, "3": {}, "4": {}, "5-6": {}, "7": {}, "8-9": {}, "10": {}, "11": {}, "12": {}, "13": {}, "14": {}, "15-16": {}, "17": {}, "18": {}, "19": {}, "20": {} }
         },
 
         {
