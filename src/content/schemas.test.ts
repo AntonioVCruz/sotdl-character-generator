@@ -320,6 +320,97 @@ describe('pack schema: entry grants and entry names (FEAT-012)', () => {
   })
 })
 
+describe('pack schema: root table slots, table links and tables of names (FEAT-032)', () => {
+  // Itens novos no fim do componente: 12 a tabela de tipos, 13 a de nomes, 14 uma terceira; 2 é a etapa Traits.
+  const die = { dice: { count: 1, sides: 6 }, regime: 'choice' }
+  const link = (table: string) => ({ grants: { next: { kind: 'table', table } } })
+  const linkedBook = (over: { slot?: Record<string, unknown>; kinds?: Record<string, unknown>; crafts?: Record<string, unknown>; songs?: Record<string, unknown> } = {}) => {
+    const book = testBook()
+    const trade = { speak: { abilities: ['speak'] }, read: { abilities: ['read'] } }
+    ;(items(book)[2] as { slots?: unknown }).slots = { craft: { kind: 'table', name: 'Craft 1', table: 'table:craft-kinds', trade, ...over.slot } }
+    items(book).push(
+      { id: 'table:craft-kinds', name: 'Craft Kinds', page: 7, ...die, entries: { '1-3': link('table:crafts'), '4-6': {} }, ...over.kinds },
+      { id: 'table:crafts', name: 'Crafts', page: 8, ...die, field: 'professions', names: true, entries: { '1': {}, '2-6': { repeatable: true } }, ...over.crafts },
+      { id: 'table:songs', name: 'Songs', page: 9, ...die, entries: { '1-6': {} }, ...over.songs },
+    )
+    return book
+  }
+  const grants = (id: string, grant: Record<string, unknown>) => ({ entries: { '1-6': { grants: { [id]: grant } } } })
+
+  it('FR-CONT-008: accepts a root table slot with trades, a table grant, a table of names with a repeatable entry, and a language grant with abilities and optional (AC-2)', () => {
+    const book = linkedBook({ songs: grants('language', { kind: 'language', abilities: ['read', 'write'], optional: true }) })
+    expect(issues(book)).toEqual([])
+    expect(bookSchema.parse(book)).toEqual(book)
+    // Sem trocas, a vaga continua válida; duas entradas podem mandar à mesma tabela, que não é ciclo.
+    const twice = linkedBook({ slot: { trade: undefined }, kinds: { entries: { '1-3': link('table:crafts'), '4-6': link('table:songs') } }, songs: { entries: { '1-6': link('table:crafts') } } })
+    expect(issues(twice)).toEqual([])
+  })
+
+  it('FR-CONT-008: rejects a missing table in the root slot and in the grant, and one that is not a table, with the path (AC-2)', () => {
+    expect(issues(linkedBook({ slot: { table: 'table:gone' } }))).toEqual([
+      { path: 'components.0.items.2.slots.craft.table', message: 'unknown table table:gone' },
+    ])
+    expect(issues(linkedBook({ kinds: { entries: { '1-3': {}, '4-6': link('table:gone') } } }))).toEqual([
+      { path: 'components.0.items.12.entries.4-6.grants.next.table', message: 'unknown table table:gone' },
+    ])
+    expect(issues(linkedBook({ slot: { table: 'language:trade' } }))).toEqual([
+      expect.objectContaining({ path: 'components.0.items.2.slots.craft.table' }),
+    ])
+  })
+
+  it('FR-CONT-008, FR-DEC-006: rejects a cycle of table grants, also a table that points to itself, at the grant that closes it (AC-2)', () => {
+    const cycle = linkedBook({ crafts: { entries: { '1-6': link('table:songs') } }, songs: { entries: { '1-6': link('table:craft-kinds') } } })
+    expect(issues(cycle)).toEqual([
+      { path: 'components.0.items.14.entries.1-6.grants.next.table', message: 'cycle: Craft Kinds → Crafts → Songs → Craft Kinds' },
+    ])
+    expect(issues(linkedBook({ songs: { entries: { '1-6': link('table:songs') } } }))).toEqual([
+      { path: 'components.0.items.14.entries.1-6.grants.next.table', message: 'cycle: Songs → Songs' },
+    ])
+  })
+
+  it('ADR-004, FR-CONT-008: rejects a trade id that starts with a digit, with the path (AC-2)', () => {
+    expect(issues(linkedBook({ slot: { trade: { '3': { abilities: ['speak'] }, speak: { abilities: ['speak'] } } } }))).toEqual([
+      { path: 'components.0.items.2.slots.craft.trade.3', message: 'trade id "3" must start with a letter' },
+    ])
+  })
+
+  it('FR-CONT-008: rejects repeatable outside a table of names, and an entity in a table of names, with the path (AC-2; D38)', () => {
+    expect(issues(linkedBook({ songs: { entries: { '1-6': { repeatable: true } } } }))).toEqual([
+      { path: 'components.0.items.14.entries.1-6.repeatable', message: "entry 1-6 is repeatable, but table:songs isn't a table of names" },
+    ])
+    expect(issues(linkedBook({ crafts: { entries: { '1': { entity: 'language:trade' }, '2-6': {} } } }))).toEqual([
+      { path: 'components.0.items.13.entries.1.entity', message: "table:crafts is a table of names, so entry 1 can't have an entity" },
+    ])
+  })
+
+  it('FR-CONT-008: rejects repeated abilities in a trade and in a language grant, with the path (AC-2)', () => {
+    expect(issues(linkedBook({ slot: { trade: { read: { abilities: ['read', 'read'] } } } }))).toEqual([
+      { path: 'components.0.items.2.slots.craft.trade.read.abilities.1', message: '"read" is repeated' },
+    ])
+    expect(issues(linkedBook({ songs: grants('language', { kind: 'language', abilities: ['read', 'write', 'read'] }) }))).toEqual([
+      { path: 'components.0.items.14.entries.1-6.grants.language.abilities.2', message: '"read" is repeated' },
+    ])
+  })
+
+  it('FR-CONT-004, FR-CONT-008: rejects an entry name no profession grant points to in a table of names, text in the new shapes, and unknown or empty abilities (AC-2; D36)', () => {
+    expect(issues(linkedBook({ crafts: { entries: { '1': { name: 'Bell-counter' }, '2-6': {} } } }))).toEqual([
+      { path: 'components.0.items.13.entries.1.name', message: 'entry 1 has a name, but no profession grant of this book points to it' },
+    ])
+    for (const over of [
+      { slot: { text: 'x' } },
+      { slot: { name: '' } },
+      { slot: { trade: { speak: { abilities: [] } } } },
+      { slot: { trade: { speak: { abilities: ['sing'] } } } },
+      { songs: grants('next', { kind: 'table', table: 'table:crafts', entry: '1' }) },
+      { songs: grants('language', { kind: 'language', optional: false }) },
+      { crafts: { names: false } },
+      { crafts: { entries: { '1-6': { repeatable: false } } } },
+    ]) {
+      expect(issues(linkedBook(over))).not.toEqual([])
+    }
+  })
+})
+
 describe('character document v1: table decisions and log', () => {
   const base = {
     schema: 1,
@@ -638,6 +729,100 @@ describe('character document v1: table decisions and log', () => {
         ],
       }
       expect(characterDocumentSchema.parse(saved)).toEqual(saved)
+    })
+  })
+
+  // FEAT-032 §4 e AC-17: a troca, a leitura de um idioma digitado e a marca do mestre. Só nomes inventados (P22).
+  describe('FEAT-032: trade, named language and the GM mark', () => {
+    const CRAFT = 'craft-1'
+    const CRAFT_NAME = `${CRAFT}=3/craft=7/name`
+    const READING = `${CRAFT}=read/language`
+    const accepts = (document: unknown) => characterDocumentSchema.safeParse(document).success
+    const craftEntry = {
+      id: 5,
+      at: '2026-01-01T00:00:00.000Z',
+      kind: 'decision',
+      slot: CRAFT,
+      slotKind: 'table',
+      step: { id: 'step:traits', name: 'Traits' },
+      origin: null,
+      mode: 'chosen',
+      subject: { id: 'table:craft-kinds', name: 'Craft Kinds' },
+      source: { book: 'test.book', abbr: 'TB', page: 2 },
+      result: { trade: 'read' },
+    }
+    const nameEntry = {
+      ...craftEntry,
+      id: 6,
+      slot: CRAFT_NAME,
+      slotKind: 'name',
+      origin: { id: 'table:crafts', name: 'Crafts' },
+      mode: 'written',
+      subject: { id: 'table:crafts', name: 'Crafts' },
+      result: { text: 'Bell-counter', approved: true },
+    }
+    const readingEntry = {
+      ...craftEntry,
+      id: 7,
+      slot: READING,
+      slotKind: 'choose-entity',
+      subject: null,
+      result: { entity: { id: 'language:cant', name: "Thieves' Hand" } },
+    }
+
+    it('FR-STEP-017, FR-STEP-019, FR-LOG-003: accepts a document and a log with each new shape, in decisions and earlier (AC-17)', () => {
+      const document = {
+        ...withDecisions({
+          [CRAFT]: { mode: 'chosen', value: { trade: 'read' }, rolls: 2, logged: 5 },
+          [CRAFT_NAME]: { mode: 'written', text: 'Bell-counter', approved: true, logged: 6, setAside: true },
+          [READING]: { mode: 'chosen', value: { language: 'language:cant', name: "Thieves' Hand" }, logged: 7 },
+        }),
+        earlier: { [CRAFT]: [{ mode: 'chosen', value: { trade: 'speak' }, setAside: true }] },
+        log: [craftEntry, nameEntry, readingEntry],
+      }
+      expect(characterDocumentSchema.parse(document)).toEqual(document)
+    })
+
+    it('FR-DEC-009: the name of a read language is 1 to 100 characters, trimmed (AC-17)', () => {
+      const reading = (name: unknown) => withDecisions({ [READING]: { mode: 'chosen', value: { language: 'language:cant', name } } })
+      expect(accepts(reading('a'.repeat(100)))).toBe(true)
+      for (const name of ['', 'a'.repeat(101), ' Cant', 'Cant ', 7, undefined]) expect(accepts(reading(name))).toBe(false)
+    })
+
+    it('FR-STEP-017, FR-STEP-019: rejects a trade with an extra field or an invalid id, approved other than true or outside a written decision, and a result that mixes shapes (AC-17)', () => {
+      for (const decision of [
+        { mode: 'chosen', value: { trade: 'read', entry: '3' } },
+        { mode: 'chosen', value: { trade: 'Read it' } },
+        { mode: 'chosen', value: { language: 'ancestry:gnome', name: 'Cant' } },
+        { mode: 'chosen', value: '3', approved: true },
+        { mode: 'written', text: 'Bell-counter', approved: false },
+      ]) {
+        expect(accepts(withDecisions({ [CRAFT]: decision }))).toBe(false)
+      }
+      for (const result of [{ trade: 'read', entry: '3' }, { text: 'Bell-counter', approved: false }, { entry: '7', approved: true }]) {
+        expect(accepts({ ...base, log: [{ ...craftEntry, result }] })).toBe(false)
+      }
+    })
+
+    it('FR-CHG-019: documents and logs saved up to FEAT-012 stay valid, unchanged (AC-17)', () => {
+      const LANGUAGE = 'origin=gnome/past=1-3/language'
+      const NAME = `${LANGUAGE}=cant/name`
+      const saved = {
+        ...withDecisions({
+          'origin=gnome/past': { mode: 'rolled', dice: [2], modifier: 0, total: 2, entry: '1-3', rolls: 1, book: 'test.book', logged: 5 },
+          [LANGUAGE]: { mode: 'chosen', value: 'language:cant', logged: 6 },
+          [NAME]: { mode: 'written', text: "Thieves' Hand", logged: 7 },
+        }),
+        earlier: { [LANGUAGE]: [{ mode: 'chosen', value: 'language:trade', logged: 4, setAside: true }] },
+        log: [
+          ...logEntries,
+          { ...readingEntry, id: 8, slot: LANGUAGE, result: { entity: { id: 'language:cant', name: 'Cant' } } },
+          { ...nameEntry, id: 9, slot: NAME, subject: { id: 'language:cant', name: 'Cant' }, result: { text: "Thieves' Hand" } },
+        ],
+      }
+      const parsed = characterDocumentSchema.parse(saved)
+      expect(parsed).toEqual(saved)
+      expect('approved' in parsed.decisions[NAME]).toBe(false)
     })
   })
 })

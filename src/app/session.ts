@@ -247,7 +247,7 @@ function isValid(slot: SlotView, value: DecisionValue): boolean {
       return typeof value === 'number' && slot.options.includes(value)
     case 'attribute-shift': {
       const isAttribute = (id: string) => slot.options.some((option) => option.id === id)
-      return typeof value === 'object' && value.decrease !== value.increase && isAttribute(value.decrease) && isAttribute(value.increase)
+      return typeof value === 'object' && 'decrease' in value && value.decrease !== value.increase && isAttribute(value.decrease) && isAttribute(value.increase)
     }
     // Sem resolvedor até a FEAT-016 (D9 da FEAT-007).
     case 'attribute-increase':

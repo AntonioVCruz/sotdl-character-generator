@@ -636,6 +636,8 @@ function slotTree(rules: Rules, character: CharacterDocument, checked: Checked):
         slots.push(shiftSlot(rules, key, step.id, def, character, checked))
         continue
       }
+      // A vaga raiz `table` é gerada a partir da FEAT-032 T3.
+      if (def.kind === 'table') continue
       const options = rules.ancestries.map((ancestry) => ({
         id: ancestry.id,
         name: ancestry.name,
@@ -671,7 +673,11 @@ function shiftSlot(
   const isAttribute = (id: string) => options.some((option) => option.id === id)
   const active = activeOf(character, key, checked, (decision) => {
     const value = chosenValue(decision)
-    return typeof value === 'object' && value.decrease !== value.increase && isAttribute(value.decrease) && isAttribute(value.increase)
+    return typeof value === 'object' &&
+      'decrease' in value &&
+      value.decrease !== value.increase &&
+      isAttribute(value.decrease) &&
+      isAttribute(value.increase)
       ? value
       : undefined
   })
@@ -711,11 +717,13 @@ function tableView(rules: Rules, table: Resolved<TableItem>, key: string): Table
         if (typeof effect.add === 'number') return { id, target, op: 'add', amount: effect.add }
         return { id, target, op: 'add', dice: effect.add.dice, slot: childKey(key, entryKey, id) }
       })
-      const grants = Object.entries(entry.grants ?? {}).map(([id, grant]): EntryGrantView => {
-        if (grant.kind === 'language') return { id, kind: 'language', slot: childKey(key, entryKey, id) }
+      const grants = Object.entries(entry.grants ?? {}).flatMap(([id, grant]): EntryGrantView[] => {
+        if (grant.kind === 'language') return [{ id, kind: 'language', slot: childKey(key, entryKey, id) }]
+        // A ligação entre tabelas entra na visão a partir da FEAT-032 T3.
+        if (grant.kind === 'table') return []
         const target = rules.items.get(grant.table)
         const pointed = target && isKind(target, 'table') ? target.entries[grant.entry] : undefined
-        return { id, kind: 'profession', table: named(grant.table), entry: grant.entry, name: pointed?.name ?? grant.entry }
+        return [{ id, kind: 'profession', table: named(grant.table), entry: grant.entry, name: pointed?.name ?? grant.entry }]
       })
       return {
         key: entryKey,

@@ -548,7 +548,10 @@ export function partsOfLogged(log: LogEntry[], logged: number | undefined): Line
         ? shiftText(result.shift.increase.name, result.shift.decrease.name)
         : 'value' in result
           ? formatValue(result.value)
-          : result.entity.name
+          : 'entity' in result
+            ? result.entity.name
+            : // A troca (FEAT-032): o texto dela entra com a tela, na T8; nenhuma vaga do conteúdo a grava até a T9.
+              ''
   const isResult = entry.slotKind === 'table' || entry.slotKind === 'roll-effect'
   return { title, value, ...(isResult && { mode: entry.mode }) }
 }

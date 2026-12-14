@@ -9,7 +9,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
 
 **Antes da T7**, o `ui-design.md` desta feature precisa existir. As emendas do §8 do design rodam antes da T1.
 
-- [ ] T1 — Schemas: formato do pacote, decisão e log (design §3.1, §4)
+- [x] T1 — Schemas: formato do pacote, decisão e log (design §3.1, §4)
       `content/schemas.ts`: a vaga raiz `table` com `trade`; `names`, `repeatable`, `abilities`, `optional` e a concessão `table`; as regras de formato; os valores `{ trade }` e `{ language, name }`; `approved`; os resultados novos do log. Tratar sem gerar vaga nova os leitores que deixam de compilar: `session.ts:250` e `evaluate.ts:674` (`'decrease' in value`), e o `tableView` com a concessão `table`.
       Pronto quando: os testes do AC-2 e os de schema do AC-17 passam (um documento e um log com cada forma nova; os testes atuais de documentos e logs, sem mudança); `npm run packs:check`, typecheck e lint verdes.
 

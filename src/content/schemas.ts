@@ -5,8 +5,9 @@ z.config({ jitless: true })
 
 // Formato do pacote, `format: 1` (FEAT-007 technical-design §3.1; ADR-003, ADR-004, ADR-005).
 // Objetos estritos: campo desconhecido é recusado, o que barra texto livre no pacote oficial (P22, FR-CONT-004).
-// Os únicos textos são `name` de entidade, `abbr` de livro e o `name` de uma entrada de tabela, nome curto que outra
-// regra referencia (D36; FEAT-012 §3.1).
+// Os únicos textos são `name` de entidade, `abbr` de livro, o `name` de uma entrada de tabela, nome curto que outra
+// regra referencia (D36; FEAT-012 §3.1), e o `name` de uma vaga raiz `table`, rótulo do gerador, como o de uma etapa
+// (FEAT-032 §3.1).
 
 const slug = '[a-z0-9-]+'
 
@@ -47,13 +48,18 @@ const effectSchema = z.union([
   z.strictObject({ target: effectTarget, set: z.number() }),
 ])
 
+/** O que se faz com um idioma; sem repetição, por regra de formato do livro (FEAT-032 §3.1). */
+const abilities = z.array(z.enum(['speak', 'read', 'write'])).min(1)
+
 /**
- * Concessão de uma entrada (FEAT-012 §3.1): `language` abre a escolha de um idioma junto do resultado; `profession` dá a
- * profissão fixa, a entrada nomeada de uma tabela (D10).
+ * Concessão de uma entrada (FEAT-012 §3.1): `language` abre a escolha de um idioma junto do resultado, com as `abilities`
+ * dela (ausente: falar) e, com `optional`, sem contar como aberta; `profession` dá a profissão fixa, a entrada nomeada de
+ * uma tabela (D10); `table` manda rolar a tabela indicada (FEAT-032 §3.1; FR-DEC-006).
  */
 const entryGrantSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('language') }),
+  z.strictObject({ kind: z.literal('language'), abilities: abilities.optional(), optional: z.literal(true).optional() }),
   z.strictObject({ kind: z.literal('profession'), table: tableId, entry: entryKey }),
+  z.strictObject({ kind: z.literal('table'), table: tableId }),
 ])
 
 const entrySchema = z.strictObject({
@@ -62,6 +68,8 @@ const entrySchema = z.strictObject({
   entity: entityId.optional(),
   // Nome curto referenciado por uma concessão `profession` (D36); nunca descrição.
   name: name.optional(),
+  // A entrada pede uma especialidade, então pode se repetir (FEAT-032 D4).
+  repeatable: z.literal(true).optional(),
   effects: z.record(localName, effectSchema).optional(),
   // ADR-003: objeto com chave, que forma a chave da vaga filha (ADR-004 §3).
   grants: z.record(localName, entryGrantSchema).optional(),
@@ -118,6 +126,14 @@ const slotDefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('choose-entity'), of: z.literal('ancestry'), optional: optionalSlot }),
   // Ajuste de scores (FEAT-008 §3.1): diminui um atributo em `amount` e aumenta outro em `amount`.
   z.strictObject({ kind: z.literal('attribute-shift'), amount: z.number().int().min(1), optional: optionalSlot }),
+  // Tabela da própria etapa (FEAT-032 §3.1): `name` rotula a vaga ("Profession 1"); `trade`, as trocas do resultado por um
+  // idioma, cada uma com o que ela permite fazer com ele.
+  z.strictObject({
+    kind: z.literal('table'),
+    name,
+    table: tableId,
+    trade: z.record(localName, z.strictObject({ abilities })).optional(),
+  }),
 ])
 
 /** Limites de uma característica (FR-CALC-006), como fórmula: "Insanity ≤ Will" é `{ max: { ref: 'attribute:will' } }`. */
@@ -186,6 +202,8 @@ const itemSchemas = {
     dice: diceSchema,
     regime: z.enum(['choice', 'roll-or-choose', 'roll']),
     field: sheetField.optional(),
+    // As entradas são nomes curtos a digitar (D36), não descrições (FEAT-032 D11).
+    names: z.literal(true).optional(),
     entries: z.record(z.string(), entrySchema),
   }),
   // D38, FEAT-009 D10: só nome e página.
@@ -278,6 +296,23 @@ export const slotKey = z
 const attributeShiftSchema = z.strictObject({ decrease: attributeId, increase: attributeId })
 export type AttributeShift = z.infer<typeof attributeShiftSchema>
 
+/** Troca do resultado de uma vaga `table` por um idioma (FEAT-032 §4; D12): o id da troca em `trade` da vaga. */
+const tradeSchema = z.strictObject({ trade: localName })
+
+/**
+ * Leitura de um idioma de nome digitado (FEAT-032 §4; D5): o idioma e o nome com que ele foi falado, de 1 a 100
+ * caracteres e sem espaço nas pontas, o limite do campo do nome (FEAT-012 D7).
+ */
+const namedLanguageSchema = z.strictObject({
+  language: languageId,
+  name: z
+    .string()
+    .min(1)
+    .max(100)
+    .refine((text) => text === text.trim(), 'text without whitespace at either end'),
+})
+export type NamedLanguage = z.infer<typeof namedLanguageSchema>
+
 /** Id de uma entrada de log, para os ponteiros (ADR-004 §6). */
 const logId = z.number().int().min(1)
 
@@ -302,13 +337,13 @@ const writtenText = z
 /**
  * Decisão (FEAT-009 §4, D3). `chosen` grava o valor; numa vaga `table`, a entrada e o livro. `rolled` e `entered`
  * gravam o fato da rolagem: faces (ou a soma informada), modificador e total e, na vaga `table`, a entrada, o livro e
- * o contador. `written` (FEAT-010 D1) grava o texto do jogador, sem entrada. A forma certa por vaga é do comando; a
- * validade na leitura, do motor.
+ * o contador. `written` (FEAT-010 D1) grava o texto do jogador, sem entrada; `approved` marca o nome de profissão
+ * combinado com o mestre (FEAT-032 D2). A forma certa por vaga é do comando; a validade na leitura, do motor.
  */
 const decisionSchema = z.discriminatedUnion('mode', [
   z.strictObject({
     mode: z.literal('chosen'),
-    value: z.union([entityId, z.number(), attributeShiftSchema, entryKey]),
+    value: z.union([entityId, z.number(), attributeShiftSchema, entryKey, tradeSchema, namedLanguageSchema]),
     rolls,
     book: bookId.optional(),
     ...recorded,
@@ -336,6 +371,7 @@ const decisionSchema = z.discriminatedUnion('mode', [
   z.strictObject({
     mode: z.literal('written'),
     text: writtenText,
+    approved: z.literal(true).optional(),
     rolls,
     book: bookId.optional(),
     ...recorded,
@@ -378,8 +414,11 @@ const decisionEntrySchema = z.strictObject({
     z.strictObject({ value: z.number() }),
     z.strictObject({ shift: z.strictObject({ decrease: named, increase: named }) }),
     z.strictObject({ entry: entryKey, entity: named.optional() }),
-    // FEAT-010 §3.2 (FR-LOG-003): a decisão escrita, com o texto do jogador.
-    z.strictObject({ text: writtenText }),
+    // FEAT-010 §3.2 (FR-LOG-003): a decisão escrita, com o texto do jogador e, no nome de profissão, a marca do mestre
+    // (FEAT-032 §4).
+    z.strictObject({ text: writtenText, approved: z.literal(true).optional() }),
+    // FEAT-032 §3.3: o resultado trocado por um idioma.
+    tradeSchema,
   ]),
   roll: z
     .union([
@@ -567,6 +606,8 @@ function checkFormatRules(book: { components: Component[] }, ctx: z.RefinementCt
   const tables = ofKind('table')
   for (const { item: table, path } of tables) checkTable(table, path, issue, (id) => byId.has(id))
   checkEntryNames(tables, issue)
+  for (const { item: step, path } of ofKind('step')) checkTableSlots(step, path, issue, (id) => has(id, 'table'))
+  checkTableLinks(tables, issue)
 
   // ADR-004 §2: nenhum ciclo entre fórmulas. Um grafo por ancestralidade (o padrão com as fórmulas que ela
   // substitui), para que duas ancestralidades com fórmulas cruzadas não acusem ciclo falso. Os limites são
@@ -616,7 +657,7 @@ export function entryRange(key: string): [number, number] | null {
 /**
  * Regras de formato de uma tabela (FEAT-009 §3.1): chave `n` ou `n-m` com `n ≤ m`; as faixas, ordenadas pelo início
  * (nunca pela ordem das chaves do objeto), cobrem exatamente o total do dado, sem buraco nem sobreposição; `entity` e
- * `target` existem no livro.
+ * `target` existem no livro. Numa tabela com `names`, nenhuma `entity` (D38); `repeatable`, só nela (FEAT-032 §3.1).
  */
 function checkTable(table: ItemOf<'table'>, path: Path, issue: (path: Path, message: string) => void, exists: (id: string) => boolean) {
   const at = (key: string, ...rest: Path) => [...path, 'entries', key, ...rest]
@@ -627,6 +668,11 @@ function checkTable(table: ItemOf<'table'>, path: Path, issue: (path: Path, mess
     else if (range[0] > range[1]) issue(at(key), `entry key "${key}" starts after it ends`)
     else ranges.push({ key, start: range[0], end: range[1] })
     if (entry.entity !== undefined && !exists(entry.entity)) issue(at(key, 'entity'), `unknown entity ${entry.entity}`)
+    if (entry.entity !== undefined && table.names) issue(at(key, 'entity'), `${table.id} is a table of names, so entry ${key} can't have an entity`)
+    if (entry.repeatable && !table.names) issue(at(key, 'repeatable'), `entry ${key} is repeatable, but ${table.id} isn't a table of names`)
+    for (const [grantId, grant] of Object.entries(entry.grants ?? {})) {
+      if (grant.kind === 'language') checkAbilities(grant.abilities, at(key, 'grants', grantId, 'abilities'), issue)
+    }
     for (const [effectId, effect] of Object.entries(entry.effects ?? {})) {
       if (!exists(effect.target)) issue(at(key, 'effects', effectId, 'target'), `unknown attribute or characteristic ${effect.target}`)
     }
@@ -684,6 +730,56 @@ function checkEntryNames(tables: Located<TableItem>[], issue: (path: Path, messa
       }
     }
   }
+}
+
+/** Nenhuma habilidade repetida em `abilities` (FEAT-032 §3.1); o caminho é o da repetição. */
+function checkAbilities(abilities: readonly string[] | undefined, path: Path, issue: (path: Path, message: string) => void) {
+  abilities?.forEach((ability, index) => {
+    if (abilities.indexOf(ability) !== index) issue([...path, index], `"${ability}" is repeated`)
+  })
+}
+
+/**
+ * Vagas raiz `table` de uma etapa (FEAT-032 §3.1): a tabela existe no livro; o id de uma troca começa por letra, para
+ * nunca coincidir com uma chave de entrada na chave da vaga filha (ADR-004 §3).
+ */
+function checkTableSlots(step: StepItem, path: Path, issue: (path: Path, message: string) => void, isTable: (id: string) => boolean) {
+  for (const [slot, def] of Object.entries(step.slots ?? {})) {
+    if (def.kind !== 'table') continue
+    const at = [...path, 'slots', slot]
+    if (!isTable(def.table)) issue([...at, 'table'], `unknown table ${def.table}`)
+    for (const [trade, { abilities }] of Object.entries(def.trade ?? {})) {
+      if (!/^[a-z]/.test(trade)) issue([...at, 'trade', trade], `trade id "${trade}" must start with a letter`)
+      checkAbilities(abilities, [...at, 'trade', trade, 'abilities'], issue)
+    }
+  }
+}
+
+/**
+ * Ligações entre tabelas (FEAT-032 §3.1; FR-DEC-006): a concessão `table` aponta para uma tabela do livro, e o grafo
+ * delas não tem ciclo, para a rolagem encadeada sempre terminar. O erro de um ciclo fica na concessão que o fecha.
+ */
+function checkTableLinks(tables: Located<TableItem>[], issue: (path: Path, message: string) => void) {
+  const byId = new Map(tables.map((table) => [table.item.id, table]))
+  const done = new Set<string>()
+  const stack: string[] = []
+  const visit = ({ item: table, path }: Located<TableItem>) => {
+    stack.push(table.id)
+    for (const [key, entry] of Object.entries(table.entries)) {
+      for (const [grantId, grant] of Object.entries(entry.grants ?? {})) {
+        if (grant.kind !== 'table') continue
+        const at = [...path, 'entries', key, 'grants', grantId, 'table']
+        const target = byId.get(grant.table)
+        const opened = stack.indexOf(grant.table)
+        if (!target) issue(at, `unknown table ${grant.table}`)
+        else if (opened >= 0) issue(at, `cycle: ${[...stack.slice(opened), grant.table].map((id) => byId.get(id)!.item.name).join(' → ')}`)
+        else if (!done.has(grant.table)) visit(target)
+      }
+    }
+    stack.pop()
+    done.add(table.id)
+  }
+  for (const table of tables) if (!done.has(table.item.id)) visit(table)
 }
 
 /** Primeiro ciclo entre características, como a lista dos nós do ciclo. */
