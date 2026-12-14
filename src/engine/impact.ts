@@ -20,6 +20,15 @@ export interface ImpactItem extends StoredRef {
   slot: SlotView
 }
 
+/** Uma vaga, fora a da mudança, cuja ativa foi substituída nela mesma (FEAT-032 D15): os mesmos campos da raiz. */
+export interface Replaced {
+  key: string
+  from: SlotView
+  to?: SlotView
+  /** A ativa que sai: vai ao log como desfeita (FR-DEC-015). */
+  undone: Decision
+}
+
 export interface Impact {
   /**
    * FR-CHG-003: a vaga que muda, antes e depois; sem `to`, a vaga ficou limpa ou deixou de ser gerada. Sem `change`, a
@@ -28,6 +37,11 @@ export interface Impact {
   change?: { key: string; from?: SlotView; to?: SlotView }
   /** A ativa que sai da própria vaga: vai ao log como desfeita, nunca a `setAside` (D40 (4)). */
   undone?: Decision
+  /**
+   * As filhas roladas de novo com a mãe (FEAT-032 §3.2; FR-DEC-006, 015), na ordem das vagas de antes: ativas antes, de
+   * outra vaga, e não guardadas depois. Não entram nas outras listas nem no `needsDialog`. Sem nenhuma, o campo falta.
+   */
+  replaced?: Replaced[]
   /** FR-CHG-004, 005: ativas antes, guardadas e não ativas depois, na ordem das vagas de antes. */
   setAside: ImpactItem[]
   /** FR-CHG-004, 018: guardadas e não ativas antes, ativas depois, na ordem das vagas de depois. */
@@ -132,6 +146,7 @@ export function impact(
 
   const setAside: ImpactItem[] = []
   const stays: ImpactItem[] = []
+  const replaced: Replaced[] = []
   for (const [id, item] of was) {
     const kept = now.get(id)
     if (kept) {
@@ -139,6 +154,9 @@ export function impact(
     } else if (storedAfter.has(id)) {
       // O desfeito não fica guardado depois, então nunca entra aqui (D40 (4)).
       setAside.push(item)
+    } else if (item.key !== key) {
+      const next = afterView.slots.find((slot) => slot.key === item.key && slot.decided)
+      replaced.push({ key: item.key, from: item.slot, ...(next && { to: next }), undone: item.decision })
     }
   }
   const restored = [...now.entries()].filter(([id]) => !was.has(id) && storedBefore.has(id)).map(([, item]) => item)
@@ -149,6 +167,7 @@ export function impact(
   return {
     ...(key !== null && { change: { key, ...(from && { from }), ...(to && { to }) } }),
     ...(leaving && { undone: leaving[1].decision }),
+    ...(replaced.length > 0 && { replaced }),
     setAside,
     restored,
     recalculated: {

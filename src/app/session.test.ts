@@ -2466,3 +2466,537 @@ describe('character session: opening a character saved before the profession slo
     expect(view.ancestry).toBe(before.ancestry)
   })
 })
+
+// FEAT-032 T6: a rolagem encadeada, o Roll all em cascata e o `choose` (technical-design §3.2, "Contrato da cascata", e
+// §3.3). Cada sorteio é a face menos 1 (`sequence`).
+const P1_RELIGIOUS = `${P1}=5/profession`
+const P1_BELL = `${P1_RELIGIOUS}=9-10/name`
+const P2_CRIMINAL = `${P2}=3/profession`
+const rolledCore = (face: number, entry: string, rolls: number, logged: number) => ({ mode: 'rolled', dice: [face], modifier: 0, total: face, entry, rolls, book: CORE, logged })
+const chosenCore = (value: string, logged: number, rolls?: number) => ({ mode: 'chosen', value, book: CORE, ...(rolls !== undefined && { rolls }), logged })
+const bellCounter = { mode: 'written', text: 'Bell-counter', logged: 3 }
+/** Cada entrada do log: o id, o tipo, a vaga e, nas que não são `decision`, a referência e o motivo. */
+const logRows = (log: CharacterDocument['log']) =>
+  log.map((entry) => {
+    if (entry.kind === 'decision') return [entry.id, entry.kind, entry.slot]
+    return [entry.id, entry.kind, entry.slot, entry.ref, entry.kind === 'undone' ? [entry.reason, entry.by] : entry.cause]
+  })
+const keysOf = (items: { key: string }[]) => items.map((item) => item.key)
+
+/** O começo dos casos do AC-12 e do AC-14: a Profession 1 rolada em 5 e 10, com o nome, e as faces seguintes. */
+async function bellCounterRolled(...next: number[]) {
+  const result = await withProfessions({}, null, sequence([4, 9, ...next.map((face) => face - 1)]))
+  await expect(result.session.roll(P1)).resolves.toEqual({ ok: true })
+  await expect(result.session.write(P1_BELL, 'Bell-counter')).resolves.toEqual({ ok: true })
+  vi.mocked(result.repository.save).mockClear()
+  result.random.mockClear()
+  return result
+}
+
+describe('character session: the chained roll of a profession (FEAT-032)', () => {
+  it('FR-DEC-006, FR-DEC-016, NFR-REL-001: Roll d6 + d20 records the type and the profession in one save, each with its counter; the view changes before the save (AC-12)', async () => {
+    const { session, docs, repository, random } = await withProfessions({}, null, sequence([4, 9]))
+    const release = holdNextSave(repository)
+    const rolling = session.roll(P1)
+    expect(ready(session).save).toBe('saving')
+    expect(slotIn(session, P1)).toMatchObject({ decided: true, result: { mode: 'rolled', entry: '5', faces: [5], rolls: 1 } })
+    expect(slotIn(session, P1_RELIGIOUS)).toMatchObject({ decided: true, result: { mode: 'rolled', entry: '9-10', faces: [10], rolls: 1 } })
+    expect(savedDocument(docs).log).toEqual([])
+    release()
+    await expect(rolling).resolves.toEqual({ ok: true })
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    expect(random).toHaveBeenCalledTimes(2)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(rolledCore(5, '5', 1, 1))
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(rolledCore(10, '9-10', 1, 2))
+    expect(saved.log).toEqual([
+      expect.objectContaining({ id: 1, kind: 'decision', slot: P1, origin: null, subject: PROFESSION_TYPES, result: { entry: '5' }, roll: { count: 1, sides: 6, modifier: 0, total: 5, rolls: 1, faces: [5] } }),
+      expect.objectContaining({ id: 2, kind: 'decision', slot: P1_RELIGIOUS, origin: PROFESSION_TYPES, result: { entry: '9-10' }, roll: { count: 1, sides: 20, modifier: 0, total: 10, rolls: 1, faces: [10] } }),
+    ])
+  })
+
+  it('FR-DEC-006, FR-DEC-017, FR-CHG-004, FR-CHG-009, FR-CHG-010: a Reroll onto another type sets the old profession and its name aside, with nothing replaced; Keep logs both declined rolls and raises only the counter of the root; Apply draws nothing (AC-12)', async () => {
+    const { session, docs, repository, random } = await bellCounterRolled(3, 7, 3, 7)
+    const before = ready(session)
+    await expect(session.roll(P1)).resolves.toEqual(needsConfirmation)
+    const { pending } = ready(session)
+    expect(pending).toMatchObject({ kind: 'roll', key: P1 })
+    expect(keysOf(pending!.impact.setAside)).toEqual([P1_RELIGIOUS, P1_BELL])
+    expect(pending!.impact.restored).toEqual([])
+    expect(pending!.impact).not.toHaveProperty('replaced')
+    expect(ready(session).document).toBe(before.document)
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.keep()).resolves.toEqual({ ok: true })
+    const kept = savedDocument(docs)
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    expect(kept.decisions[P1]).toEqual(rolledCore(5, '5', 2, 1))
+    expect(kept.decisions[P1_RELIGIOUS]).toEqual(rolledCore(10, '9-10', 1, 2))
+    expect(kept.decisions[P1_CRIMINAL]).toBeUndefined()
+    expect(logRows(kept.log.slice(3))).toEqual([
+      [4, 'decision', P1],
+      [5, 'undone', P1, 4, ['declined', undefined]],
+      [6, 'decision', P1_CRIMINAL],
+      [7, 'undone', P1_CRIMINAL, 6, ['declined', undefined]],
+    ])
+    expect(kept.log.slice(3)).toMatchObject([{ roll: { faces: [3], rolls: 2 } }, {}, { roll: { faces: [7], rolls: 1 } }, {}])
+
+    await expect(session.roll(P1)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(4)
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(random).toHaveBeenCalledTimes(4)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(rolledCore(3, '3', 3, 8))
+    expect(saved.decisions[P1_CRIMINAL]).toEqual(rolledCore(7, '7', 1, 10))
+    expect(logRows(saved.log.slice(7))).toEqual([
+      [8, 'decision', P1],
+      [9, 'undone', P1, 1, ['replaced', 8]],
+      [10, 'decision', P1_CRIMINAL],
+      [11, 'set-aside', P1_RELIGIOUS, 2, { entry: 8 }],
+      [12, 'set-aside', P1_BELL, 3, { entry: 8 }],
+    ])
+  })
+
+  it('FR-DEC-006, FR-DEC-015, FR-DEC-016, FR-CHG-011: a Reroll onto the same type rolls the d20 again: the profession is replaced in its own slot, only its name is set aside, with the cause on the d20 (AC-12 i; D9, D15)', async () => {
+    const { session, docs, repository, random } = await bellCounterRolled(5, 14)
+    await expect(session.roll(P1)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(2)
+    const { impact } = ready(session).pending!
+    expect(impact.change).toMatchObject({ key: P1, from: { result: { faces: [5], rolls: 1 } }, to: { value: '5', result: { faces: [5], rolls: 2 } } })
+    expect(impact.undone).toEqual(rolledCore(5, '5', 1, 1))
+    expect(impact.replaced).toEqual([expect.objectContaining({ key: P1_RELIGIOUS, undone: rolledCore(10, '9-10', 1, 2) })])
+    expect(impact.replaced![0]).toMatchObject({ from: { value: '9-10' }, to: { value: '14-16', result: { faces: [14], rolls: 2 } } })
+    expect(keysOf(impact.setAside)).toEqual([P1_BELL])
+    expect(impact.restored).toEqual([])
+    expect(keysOf(impact.stays)).toEqual(['ancestry'])
+
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(random).toHaveBeenCalledTimes(2)
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(rolledCore(5, '5', 2, 4))
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(rolledCore(14, '14-16', 2, 6))
+    expect(saved.decisions[P1_BELL]).toEqual({ ...bellCounter, setAside: true })
+    expect(saved.earlier).toBeUndefined()
+    expect(logRows(saved.log.slice(3))).toEqual([
+      [4, 'decision', P1],
+      [5, 'undone', P1, 1, ['replaced', 4]],
+      [6, 'decision', P1_RELIGIOUS],
+      [7, 'undone', P1_RELIGIOUS, 2, ['replaced', 6]],
+      [8, 'set-aside', P1_BELL, 3, { entry: 6 }],
+    ])
+  })
+
+  it('FR-DEC-015, FR-DEC-016, FR-CHG-002: a Reroll onto the same type and the same entry applies directly, with two replacements in the log and the name still active (AC-12 ii)', async () => {
+    const { session, docs, repository } = await bellCounterRolled(5, 9)
+    await expect(session.roll(P1)).resolves.toEqual({ ok: true })
+    expect(ready(session).pending).toBeUndefined()
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(rolledCore(5, '5', 2, 4))
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(rolledCore(9, '9-10', 2, 6))
+    expect(saved.decisions[P1_BELL]).toEqual(bellCounter)
+    expect(logRows(saved.log.slice(3))).toEqual([
+      [4, 'decision', P1],
+      [5, 'undone', P1, 1, ['replaced', 4]],
+      [6, 'decision', P1_RELIGIOUS],
+      [7, 'undone', P1_RELIGIOUS, 2, ['replaced', 6]],
+    ])
+    expect(ready(session).view.summary.gained.professions.map((profession) => profession.name)).toEqual(['Bell-counter'])
+  })
+
+  it('FR-CHG-009, FR-CHG-010, FR-DEC-016, NFR-REL-001: Keep of a Reroll onto the same type logs both declined rolls and raises both counters; values and name stay, and the snapshot changes before the save (AC-12 iii)', async () => {
+    const { session, docs, repository } = await bellCounterRolled(5, 14)
+    const before = ready(session)
+    await expect(session.roll(P1)).resolves.toEqual(needsConfirmation)
+    const release = holdNextSave(repository)
+    const keeping = session.keep()
+    const kept = ready(session)
+    expect(kept.save).toBe('saving')
+    expect(kept.pending).toBeUndefined()
+    expect(kept.document.log).toHaveLength(7)
+    expect(savedDocument(docs).log).toHaveLength(3)
+    expect(kept.view.summary).toEqual(before.view.summary)
+    release()
+    await expect(keeping).resolves.toEqual({ ok: true })
+
+    const saved = savedDocument(docs)
+    expect(saved.decisions).toEqual({ ...before.document.decisions, [P1]: rolledCore(5, '5', 2, 1), [P1_RELIGIOUS]: rolledCore(10, '9-10', 2, 2) })
+    expect(saved.earlier).toBeUndefined()
+    expect(saved.revision).toBe(before.document.revision + 1)
+    expect(logRows(saved.log.slice(3))).toEqual([
+      [4, 'decision', P1],
+      [5, 'undone', P1, 4, ['declined', undefined]],
+      [6, 'decision', P1_RELIGIOUS],
+      [7, 'undone', P1_RELIGIOUS, 6, ['declined', undefined]],
+    ])
+    expect(saved.log.slice(3)).toMatchObject([{ roll: { faces: [5], rolls: 2 } }, {}, { result: { entry: '14-16' }, roll: { faces: [14], rolls: 2 } }, {}])
+  })
+
+  it('FR-CHG-018, FR-DEC-006: a Reroll onto a type with a stored profession draws only the d6 and restores the profession and its name, with nothing replaced (AC-12 iv)', async () => {
+    const { session, docs, random } = await bellCounterRolled(3, 7, 5)
+    await session.roll(P1)
+    await session.confirm()
+    random.mockClear()
+    await expect(session.roll(P1)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(1)
+    const { impact } = ready(session).pending!
+    expect(keysOf(impact.restored)).toEqual([P1_RELIGIOUS, P1_BELL])
+    expect(keysOf(impact.setAside)).toEqual([P1_CRIMINAL])
+    expect(impact).not.toHaveProperty('replaced')
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toMatchObject({ entry: '5', rolls: 3 })
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(rolledCore(10, '9-10', 1, 2))
+    expect(saved.decisions[P1_BELL]).toEqual(bellCounter)
+  })
+
+  it('FR-DEC-006, FR-DEC-015: the Reroll of the profession alone draws only the d20 and leaves the type as it was (§3.2)', async () => {
+    const { session, docs, random } = await bellCounterRolled(14)
+    await expect(session.roll(P1_RELIGIOUS)).resolves.toEqual(needsConfirmation)
+    expect(ready(session).pending).toMatchObject({ kind: 'roll', key: P1_RELIGIOUS })
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(random).toHaveBeenCalledTimes(1)
+    expect(savedDocument(docs).decisions[P1]).toEqual(rolledCore(5, '5', 1, 1))
+    expect(savedDocument(docs).decisions[P1_RELIGIOUS]).toEqual(rolledCore(14, '14-16', 2, 4))
+  })
+})
+
+// Pacote fictício de três níveis (AC-13): na Story, a Road liga a Stop, e as duas entradas da Stop ligam a Sign, uma
+// tabela de nomes. A ancestralidade dá também a Toll, uma tabela de outra etapa.
+files['/packs/test.chain.json'] = book('test.chain', [
+  { id: 'procedure:test', steps: ['step:origin', 'step:story', 'step:later'] },
+  { id: 'step:origin', name: 'Origin', page: 1, slots: { ancestry: { kind: 'choose-entity', of: 'ancestry' } } },
+  { id: 'step:story', name: 'Story', page: 2, requires: ['step:origin'] },
+  { id: 'step:later', name: 'Later', page: 2, requires: ['step:origin'] },
+  { id: 'attribute:might', name: 'Might', page: 3, modifier: { add: [{ ref: 'self' }, -10] } },
+  { id: 'table:road', name: 'Road', page: 7, dice: { count: 1, sides: 6 }, regime: 'choice', entries: { '1-3': {}, '4-6': { grants: { stop: { kind: 'table', table: 'table:stop' } } } } },
+  {
+    id: 'table:stop',
+    name: 'Stop',
+    page: 7,
+    dice: { count: 1, sides: 6 },
+    regime: 'choice',
+    entries: { '1-3': { grants: { sign: { kind: 'table', table: 'table:sign' } } }, '4-6': { grants: { sign: { kind: 'table', table: 'table:sign' } } } },
+  },
+  { id: 'table:sign', name: 'Sign', page: 8, dice: { count: 1, sides: 6 }, regime: 'choice', names: true, entries: { '1-3': {}, '4-6': {} } },
+  { id: 'table:toll', name: 'Toll', page: 8, dice: { count: 1, sides: 6 }, regime: 'choice', entries: { '1-6': {} } },
+  {
+    id: 'ancestry:gnome',
+    name: 'Gnome',
+    page: 5,
+    attributes: { 'attribute:might': 8 },
+    grants: { road: { kind: 'table', step: 'step:story', table: 'table:road' }, toll: { kind: 'table', step: 'step:later', table: 'table:toll' } },
+  },
+])
+const ROAD = 'ancestry=gnome/road'
+const STOP = `${ROAD}=4-6/stop`
+const SIGN = `${STOP}=1-3/sign`
+const OTHER_SIGN = `${STOP}=4-6/sign`
+const SIGN_NAME = `${SIGN}=1-3/name`
+const TOLL = 'ancestry=gnome/toll'
+
+/** O Gnome da cadeia, com as faces dadas, uma por d6. */
+async function chain(...faces: number[]) {
+  const memory = memoryRepository()
+  memory.docs.set('id-1', { ...stored({}, ['test.chain']), decisions: { ancestry: { mode: 'chosen', value: 'ancestry:gnome' } } })
+  const random = sequence(faces.map((face) => face - 1))
+  const session = createApp({ ...deps, repository: memory.repository, random, lastStep: memoryLastStep() }).createSession()
+  await session.open('id-1')
+  return { ...memory, session, random }
+}
+
+describe('character session: the Roll all cascade and the depth of a Reroll (FEAT-032)', () => {
+  it('FR-DEC-023, FR-DEC-006, NFR-REL-001: Roll all rolls both types and then both professions, logged in slot order in one save (AC-13)', async () => {
+    const { session, docs, repository, random } = await withProfessions({}, null, sequence([4, 2, 9, 6]))
+    await expect(session.rollAll(PROFESSIONS)).resolves.toEqual({ ok: true })
+    expect(random).toHaveBeenCalledTimes(4)
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    // As faces provam a ordem do sorteio: d6, d6, d20, d20.
+    expect(saved.decisions).toMatchObject({
+      [P1]: rolledCore(5, '5', 1, 1),
+      [P1_RELIGIOUS]: rolledCore(10, '9-10', 1, 2),
+      [P2]: rolledCore(3, '3', 1, 3),
+      [P2_CRIMINAL]: rolledCore(7, '7', 1, 4),
+    })
+    expect(logRows(saved.log)).toEqual([
+      [1, 'decision', P1],
+      [2, 'decision', P1_RELIGIOUS],
+      [3, 'decision', P2],
+      [4, 'decision', P2_CRIMINAL],
+    ])
+  })
+
+  it('FR-DEC-023: Roll all leaves a decided and a traded slot as they were, and rolls the open profession of a decided type (AC-13)', async () => {
+    const trade: Decision = { mode: 'chosen', value: { trade: 'speak' } }
+    const traded = await withProfessions({ [P1]: trade }, null, sequence([2, 6]))
+    await expect(traded.session.rollAll(PROFESSIONS)).resolves.toEqual({ ok: true })
+    expect(traded.random).toHaveBeenCalledTimes(2)
+    expect(savedDocument(traded.docs).decisions[P1]).toEqual(trade)
+    expect(logRows(savedDocument(traded.docs).log)).toEqual([
+      [1, 'decision', P2],
+      [2, 'decision', P2_CRIMINAL],
+    ])
+
+    const decided = await withProfessions({ ...criminal7, [P2]: coreEntry('3') }, null, sequence([6]))
+    await expect(decided.session.rollAll(PROFESSIONS)).resolves.toEqual({ ok: true })
+    expect(decided.random).toHaveBeenCalledTimes(1)
+    expect(savedDocument(decided.docs).decisions).toMatchObject({ ...criminal7, [P2]: coreEntry('3'), [P2_CRIMINAL]: rolledCore(7, '7', 1, 1) })
+  })
+
+  it('FR-DEC-023, FR-DEC-006: in Story an entry that links a table rolls in three levels, and a table of another step is not rolled (AC-13)', async () => {
+    const { session, docs, random } = await chain(5, 2, 3)
+    await expect(session.rollAll(STORY)).resolves.toEqual({ ok: true })
+    expect(random).toHaveBeenCalledTimes(3)
+    expect(logRows(savedDocument(docs).log)).toEqual([
+      [1, 'decision', ROAD],
+      [2, 'decision', STOP],
+      [3, 'decision', SIGN],
+    ])
+    expect(slotIn(session, TOLL)).toMatchObject({ stepId: 'step:later', decided: false })
+  })
+
+  it('FR-DEC-023, FR-CHG-018, FR-CHG-011: a stored child comes back without a draw, with the cause on the deepest rolled slot and nothing replaced (AC-13)', async () => {
+    const { session, docs, random } = await chain(5, 2, 3, 6, 4, 1)
+    await session.rollAll(STORY)
+    // A Stop guardada com a Sign: só a Road é sorteada.
+    await session.clear(ROAD)
+    await session.confirm()
+    random.mockClear()
+    await expect(session.rollAll(STORY)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(1)
+    const { impact, ...pending } = ready(session).pending!
+    expect(pending).toEqual({ kind: 'roll-all', step: STORY, keys: [ROAD] })
+    expect(keysOf(impact.restored)).toEqual([STOP, SIGN])
+    expect(impact).not.toHaveProperty('replaced')
+    await session.keep()
+
+    // Só a Sign guardada: a Road e a Stop são sorteadas, e a causa é a Stop, a mais funda.
+    await session.decide(ROAD, '4-6')
+    await session.confirm()
+    await session.clear(STOP)
+    await session.confirm()
+    await session.clear(ROAD)
+    random.mockClear()
+    const last = savedDocument(docs).log.length
+    await expect(session.rollAll(STORY)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(2)
+    expect(ready(session).pending).toMatchObject({ kind: 'roll-all', keys: [ROAD, STOP] })
+    expect(keysOf(ready(session).pending!.impact.restored)).toEqual([SIGN])
+    expect(ready(session).pending!.impact).not.toHaveProperty('replaced')
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(logRows(savedDocument(docs).log.slice(last))).toEqual([
+      [last + 1, 'decision', ROAD],
+      [last + 2, 'decision', STOP],
+      [last + 3, 'restored', SIGN, 3, { entry: last + 2 }],
+    ])
+  })
+
+  it('FR-DEC-006, FR-DEC-015: a Reroll goes down every level that falls on the same value: three draws, with the child and the grandchild replaced, in this order (AC-13)', async () => {
+    const { session, docs, random } = await chain(5, 2, 3, 6, 1, 4)
+    await session.rollAll(STORY)
+    await session.write(SIGN_NAME, 'Fog-seller')
+    random.mockClear()
+    await expect(session.roll(ROAD)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(3)
+    const { impact } = ready(session).pending!
+    expect(impact.change).toMatchObject({ key: ROAD, to: { result: { faces: [6], rolls: 2 } } })
+    expect(impact.replaced).toMatchObject([
+      { key: STOP, from: { result: { faces: [2] } }, to: { result: { faces: [1], rolls: 2 } }, undone: { logged: 2 } },
+      { key: SIGN, from: { result: { faces: [3] } }, to: { result: { faces: [4], rolls: 2 } }, undone: { logged: 3 } },
+    ])
+    expect(keysOf(impact.setAside)).toEqual([SIGN_NAME])
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(logRows(savedDocument(docs).log.slice(4))).toEqual([
+      [5, 'decision', ROAD],
+      [6, 'undone', ROAD, 1, ['replaced', 5]],
+      [7, 'decision', STOP],
+      [8, 'undone', STOP, 2, ['replaced', 7]],
+      [9, 'decision', SIGN],
+      [10, 'undone', SIGN, 3, ['replaced', 9]],
+      [11, 'set-aside', SIGN_NAME, 4, { entry: 9 }],
+    ])
+  })
+
+  it('FR-DEC-006, FR-DEC-015, FR-CHG-004: when the child falls on another value, the old grandchild is set aside and the one of the new entry is rolled as an open slot (AC-13)', async () => {
+    const { session, docs, random } = await chain(5, 2, 3, 6, 5, 4)
+    await session.rollAll(STORY)
+    random.mockClear()
+    await expect(session.roll(ROAD)).resolves.toEqual(needsConfirmation)
+    expect(random).toHaveBeenCalledTimes(3)
+    const { impact } = ready(session).pending!
+    expect(keysOf(impact.replaced!)).toEqual([STOP])
+    expect(keysOf(impact.setAside)).toEqual([SIGN])
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[OTHER_SIGN]).toMatchObject({ dice: [4], entry: '4-6', rolls: 1 })
+    expect(saved.decisions[SIGN]).toMatchObject({ dice: [3], logged: 3, setAside: true })
+    expect(logRows(saved.log.slice(3))).toEqual([
+      [4, 'decision', ROAD],
+      [5, 'undone', ROAD, 1, ['replaced', 4]],
+      [6, 'decision', STOP],
+      [7, 'undone', STOP, 2, ['replaced', 6]],
+      [8, 'decision', OTHER_SIGN],
+      [9, 'set-aside', SIGN, 3, { entry: 6 }],
+    ])
+  })
+})
+
+describe('character session: choose in two levels (FEAT-032)', () => {
+  const criminal = [{ key: P1, value: '3' }, { key: P1_CRIMINAL, value: '7' }]
+  const religious = (value: string) => [{ key: P1, value: '5' }, { key: P1_RELIGIOUS, value }]
+
+  it('FR-DEC-024, FR-DEC-009, NFR-REL-001: the type and the entry are chosen in one save, without dice; the same values save nothing, and the view changes before the save (AC-14)', async () => {
+    const { session, docs, repository, random } = await withProfessions()
+    const release = holdNextSave(repository)
+    const choosing = session.choose(criminal)
+    expect(ready(session).save).toBe('saving')
+    expect(slotIn(session, P1_CRIMINAL)).toMatchObject({ decided: true, value: '7' })
+    release()
+    await expect(choosing).resolves.toEqual({ ok: true })
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(chosenCore('3', 1))
+    expect(saved.decisions[P1_CRIMINAL]).toEqual(chosenCore('7', 2))
+    expect(saved.log).toMatchObject([
+      { id: 1, kind: 'decision', slot: P1, mode: 'chosen', result: { entry: '3' } },
+      { id: 2, kind: 'decision', slot: P1_CRIMINAL, mode: 'chosen', origin: PROFESSION_TYPES, subject: CRIMINAL_PROFESSIONS, result: { entry: '7' } },
+    ])
+
+    const before = ready(session)
+    await expect(session.choose(criminal)).resolves.toEqual({ ok: true })
+    expect(session.getSnapshot()).toBe(before)
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    expect(random).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-024, FR-CHG-009: an unknown slot, an entry or a link that does not exist and a pending change are refused, changing and saving nothing (AC-14)', async () => {
+    const { session, repository } = await bellCounterRolled()
+    const before = ready(session)
+    const unknownSlot = { ok: false, reason: 'unknown-slot' }
+    await expect(session.choose([])).resolves.toEqual(unknownSlot)
+    await expect(session.choose([{ key: P1_CRIMINAL, value: '7' }])).resolves.toEqual(unknownSlot)
+    await expect(session.choose([{ key: 'ancestry', value: 'ancestry:human' }])).resolves.toEqual(invalidValue)
+    await expect(session.choose([{ key: P1, value: '7' }])).resolves.toEqual(invalidValue)
+    await expect(session.choose([{ key: P1, value: '3' }, { key: P1_CRIMINAL, value: '21' }])).resolves.toEqual(invalidValue)
+    // O elo escolhe o tipo 3, e a vaga seguinte é a da ligação do 5; e uma entrada da Criminal não liga tabela.
+    await expect(session.choose([{ key: P1, value: '3' }, { key: P1_RELIGIOUS, value: '1-2' }])).resolves.toEqual(invalidValue)
+    await expect(session.choose([...criminal, { key: P1_NAME, value: '1' }])).resolves.toEqual(invalidValue)
+    expect(session.getSnapshot()).toBe(before)
+
+    await expect(session.choose(criminal)).resolves.toEqual(needsConfirmation)
+    await expect(session.choose(criminal)).resolves.toEqual({ ok: false, reason: 'change-pending' })
+    expect(repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-024, FR-DEC-016: choosing another entry of a rolled type leaves the type as it was, with one dialog keyed on the entry (AC-14)', async () => {
+    const { session, docs, repository } = await bellCounterRolled()
+    await expect(session.choose(religious('14-16'))).resolves.toEqual(needsConfirmation)
+    const pending = ready(session).pending!
+    expect(pending).toMatchObject({ kind: 'decide', key: P1_RELIGIOUS })
+    expect(keysOf(pending.impact.setAside)).toEqual([P1_BELL])
+    expect(pending.impact).not.toHaveProperty('replaced')
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(rolledCore(5, '5', 1, 1))
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(chosenCore('14-16', 4, 1))
+    expect(logRows(saved.log.slice(3))).toEqual([
+      [4, 'decision', P1_RELIGIOUS],
+      [5, 'undone', P1_RELIGIOUS, 2, ['replaced', 4]],
+      [6, 'set-aside', P1_BELL, 3, { entry: 4 }],
+    ])
+  })
+
+  /** A 9–10 e "Bell-counter" guardadas no tipo 5; a Criminal 7 ativa, com "Fog-seller". O log vai de 1 a 9. */
+  async function storedReligious() {
+    const result = await bellCounterRolled()
+    const { session, repository, docs } = result
+    await expect(session.choose(criminal)).resolves.toEqual(needsConfirmation)
+    // Com o nome decidido, um diálogo só para os dois elos.
+    expect(ready(session).pending).toMatchObject({ kind: 'decide', key: P1 })
+    expect(keysOf(ready(session).pending!.impact.setAside)).toEqual([P1_RELIGIOUS, P1_BELL])
+    await session.confirm()
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    await session.write(P1_NAME, 'Fog-seller')
+    expect(savedDocument(docs).log).toHaveLength(9)
+    vi.mocked(repository.save).mockClear()
+    return result
+  }
+  const storedEntry = { ...rolledCore(10, '9-10', 1, 2), setAside: true }
+
+  it('FR-CHG-019, FR-CHG-004, FR-DEC-016: choosing another entry of a type with a stored profession keeps the stored one in earlier, with its mark, in no list of the dialog and with no log entry about it (AC-14 i; D16)', async () => {
+    const { session, docs, repository } = await storedReligious()
+    await expect(session.choose(religious('1-2'))).resolves.toEqual(needsConfirmation)
+    const { impact } = ready(session).pending!
+    expect(ready(session).pending).toMatchObject({ kind: 'decide', key: P1 })
+    expect(keysOf(impact.setAside)).toEqual([P1_CRIMINAL, P1_NAME])
+    expect(impact.restored).toEqual([])
+    expect(keysOf(impact.stays)).toEqual(['ancestry'])
+    expect(impact).not.toHaveProperty('replaced')
+
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1]).toEqual(chosenCore('5', 10, 1))
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(chosenCore('1-2', 12, 1))
+    expect(saved.earlier).toEqual({ [P1_RELIGIOUS]: [storedEntry] })
+    expect(saved.decisions[P1_BELL]).toEqual({ ...bellCounter, setAside: true })
+    expect(logRows(saved.log.slice(9))).toEqual([
+      [10, 'decision', P1],
+      [11, 'undone', P1, 4, ['replaced', 10]],
+      [12, 'decision', P1_RELIGIOUS],
+      [13, 'set-aside', P1_CRIMINAL, 6, { entry: 10 }],
+      [14, 'set-aside', P1_NAME, 9, { entry: 10 }],
+    ])
+  })
+
+  it('FR-CHG-019, FR-DEC-018: the same from a traded slot: one dialog with Elvish set aside, and the undone entry of the root is the trade (AC-14 ii)', async () => {
+    const { session, docs } = await storedReligious()
+    await session.decide(P1, { trade: 'speak' })
+    await session.confirm()
+    await session.decide(P1_SPEAK, 'language:elvish')
+    const { log, decisions } = savedDocument(docs)
+    const last = log.length
+    expect(decisions[P1]).toMatchObject({ value: { trade: 'speak' } })
+    const traded = decisions[P1].logged
+
+    await expect(session.choose(religious('1-2'))).resolves.toEqual(needsConfirmation)
+    const { impact } = ready(session).pending!
+    expect(keysOf(impact.setAside)).toEqual([P1_SPEAK])
+    expect(impact.restored).toEqual([])
+    expect(impact).not.toHaveProperty('replaced')
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(chosenCore('1-2', last + 3, 1))
+    expect(saved.earlier).toEqual({ [P1_RELIGIOUS]: [storedEntry] })
+    expect(logRows(saved.log.slice(last))).toEqual([
+      [last + 1, 'decision', P1],
+      [last + 2, 'undone', P1, traded, ['replaced', last + 1]],
+      [last + 3, 'decision', P1_RELIGIOUS],
+      [last + 4, 'set-aside', P1_SPEAK, last, { entry: last + 1 }],
+    ])
+  })
+
+  it('FR-CHG-018, FR-DEC-016: choosing the entry of the stored profession restores it as it was recorded, with its name and no new decision (AC-14 iii)', async () => {
+    const { session, docs } = await storedReligious()
+    await expect(session.choose(religious('9-10'))).resolves.toEqual(needsConfirmation)
+    const { impact } = ready(session).pending!
+    expect(keysOf(impact.setAside)).toEqual([P1_CRIMINAL, P1_NAME])
+    expect(keysOf(impact.restored)).toEqual([P1_RELIGIOUS, P1_BELL])
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1_RELIGIOUS]).toEqual(rolledCore(10, '9-10', 1, 2))
+    expect(saved.decisions[P1_BELL]).toEqual(bellCounter)
+    expect(saved).not.toHaveProperty('earlier')
+    expect(logRows(saved.log.slice(9))).toEqual([
+      [10, 'decision', P1],
+      [11, 'undone', P1, 4, ['replaced', 10]],
+      [12, 'set-aside', P1_CRIMINAL, 6, { entry: 10 }],
+      [13, 'set-aside', P1_NAME, 9, { entry: 10 }],
+      [14, 'restored', P1_RELIGIOUS, 2, { entry: 10 }],
+      [15, 'restored', P1_BELL, 3, { entry: 10 }],
+    ])
+  })
+})

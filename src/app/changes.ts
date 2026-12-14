@@ -1,5 +1,5 @@
 import type { CharacterDocument, Decision, DecisionEntry, LogEntry, MarkEntry, UndoneEntry } from '../content'
-import { candidatesOf, settle, type Rules, type Settled, type SlotView } from '../engine'
+import { candidatesOf, parentKey, settle, type CharacterView, type Rules, type Settled, type SlotView } from '../engine'
 
 // Regras de escrita e entradas de log de uma mudança (FEAT-011 §3.2, "Regras de escrita" e "Entradas de log novas";
 // ADR-004 §3, §6). Funções puras sobre o documento: não rolam, não gravam e não leem o log. Os ponteiros (`ref`) vêm do
@@ -86,27 +86,32 @@ export function markEntries(
 /** O id seguinte do log (FEAT-009 §3.3: em sequência no documento). */
 export const nextLogId = (document: CharacterDocument) => document.log.reduce((last, entry) => Math.max(last, entry.id), 0) + 1
 
+/** Uma rolagem recusada: a decisão, a entrada dela e, se a vaga tinha ativa antes do comando, a vaga de antes. */
+export interface Declined {
+  refused: Decision
+  draft: DecisionDraft
+  from?: SlotView
+}
+
 /**
- * Keep de uma rerrolagem (FR-CHG-010; D5; emenda M1): o valor recusado vai ao log como uma `decision`, com o `rolls` do
- * contador, e uma `undone` `declined` com `ref` nela; na vaga `table`, a ativa passa a ter esse `rolls`. Valor, ficha e
- * cálculo não mudam, e nada vai para `decisions` nem `earlier` além do contador.
+ * Keep de uma rerrolagem (FR-CHG-010; D5; emenda M1; FEAT-032 §3.3): por tabela rolada, na ordem dada, o valor recusado
+ * vai ao log como uma `decision`, com o `rolls` do contador, e uma `undone` `declined` com `ref` nela; na vaga `table` que
+ * tinha ativa, a ativa passa a ter esse `rolls`. Valor, ficha e cálculo não mudam, e nada vai para `decisions` nem
+ * `earlier` além do contador.
  */
-export function decline(
-  document: CharacterDocument,
-  slot: SlotView,
-  refused: Decision,
-  draft: DecisionDraft,
-  at: string,
-): { document: CharacterDocument; entries: LogEntry[] } {
-  const id = nextLogId(document)
-  // A entrada `decision` é a da rolagem pendente, com id e hora desta escrita.
-  const entries: LogEntry[] = [{ ...draft, id, at }, undoneEntry(id + 1, at, slot.key, { ...refused, logged: id }, 'declined')]
-  const active = activeIndex(slot)
-  const candidates = candidatesOf(document, slot.key)
-  const counted =
-    slot.kind === 'table' && active !== undefined && refused.rolls !== undefined
-      ? withCandidates(document, slot.key, candidates.map((decision, index) => (index === active ? { ...decision, rolls: refused.rolls } : decision)))
-      : document
+export function decline(document: CharacterDocument, declined: Declined[], at: string): { document: CharacterDocument; entries: LogEntry[] } {
+  let id = nextLogId(document)
+  const entries: LogEntry[] = []
+  let counted = document
+  for (const { refused, draft, from } of declined) {
+    // A entrada `decision` é a da rolagem pendente, com id e hora desta escrita.
+    const entry = id++
+    entries.push({ ...draft, id: entry, at }, undoneEntry(id++, at, draft.slot, { ...refused, logged: entry }, 'declined'))
+    const active = from && activeIndex(from)
+    if (from?.kind !== 'table' || active === undefined || refused.rolls === undefined) continue
+    const candidates = candidatesOf(counted, from.key)
+    counted = withCandidates(counted, from.key, candidates.map((decision, index) => (index === active ? { ...decision, rolls: refused.rolls } : decision)))
+  }
   return { document: { ...counted, log: [...document.log, ...entries] }, entries }
 }
 
@@ -147,7 +152,35 @@ export function change(rules: Rules, document: CharacterDocument, slot: SlotView
   return { document: { ...settled.document, log: [...document.log, ...entries] }, entries, settled }
 }
 
-/** Uma vaga do Roll all undecided: a vaga aberta da visão atual, a decisão rolada e a entrada dela. */
+/** Um documento e a visão dele. */
+export interface Evaluated {
+  document: CharacterDocument
+  view: CharacterView
+}
+
+type TableSlot = Extract<SlotView, { kind: 'table' }>
+
+/**
+ * As filhas que a cascata rola depois das vagas de `rolled` (FEAT-032 §3.2, "Que filhas se rolam"; D9), na ordem das
+ * vagas do candidato: as `table` da mesma etapa, filhas diretas delas, sem ativa ou com a mesma ativa de antes do comando
+ * (a mãe caiu no mesmo valor). A que tem uma ativa que antes não valia foi restaurada (FR-CHG-018): não se rola.
+ */
+export function childrenToRoll(before: Evaluated, candidate: Evaluated, rolled: SlotView[]): TableSlot[] {
+  const stepOf = new Map(rolled.map((slot) => [slot.key, slot.stepId]))
+  const activeIn = ({ document, view }: Evaluated, key: string) => {
+    const slot = view.slots.find((found) => found.key === key)
+    const index = slot && activeIndex(slot)
+    return index === undefined ? undefined : candidatesOf(document, key)[index]
+  }
+  return candidate.view.slots.filter((slot): slot is TableSlot => {
+    if (slot.kind !== 'table' || stepOf.get(parentKey(slot.key) ?? '') !== slot.stepId) return false
+    const active = activeIn(candidate, slot.key)
+    // As regras de escrita não copiam as decisões das outras vagas: a mesma ativa é o mesmo objeto.
+    return active === undefined || active === activeIn(before, slot.key)
+  })
+}
+
+/** Uma vaga da mudança de várias decisões: a vaga como estava antes do comando, a decisão nova e a entrada dela. */
 export interface RolledSlot {
   slot: SlotView
   decision: Decision
@@ -155,10 +188,11 @@ export interface RolledSlot {
 }
 
 /**
- * O documento candidato do Roll all undecided (FEAT-010 §3.2, passos 2 e 3; D8, D12): uma decisão por vaga, na ordem,
- * pela regra "vaga aberta" (sem candidatos, ou reaberta: a de `decisions[k]` passa à frente de `earlier[k]`, sem log),
- * cada uma com o `logged` da sua entrada `decision`, e as entradas nessa ordem. Nenhuma ativa sai, então não há `undone`.
- * Depois, as de `settle`: cada marca leva `cause.entry` = a entrada da vaga rolada que é ancestral da vaga marcada.
+ * O documento candidato de uma mudança de várias decisões: o Roll all undecided (FEAT-010 §3.2, passos 2 e 3; D8, D12), a
+ * rolagem com a cascata dela e o `choose` (FEAT-032 §3.3). Uma decisão por vaga, na ordem dada (a das vagas), pelas regras
+ * de escrita, com a ativa de antes do comando: com ativa, substituição; sem ativa, vaga aberta (a de `decisions[k]` passa à
+ * frente de `earlier[k]`, sem log). As entradas: por vaga, a `decision` e, logo depois, a `undone` `replaced` da ativa que
+ * sai; no fim, as de `settle`, cada uma com `cause.entry` = a entrada da vaga decidida que é ancestral da marcada.
  */
 export function rollAllChange(rules: Rules, document: CharacterDocument, rolled: RolledSlot[], at: string): Change {
   let id = nextLogId(document)
@@ -169,14 +203,16 @@ export function rollAllChange(rules: Rules, document: CharacterDocument, rolled:
     const entry = id++
     entries.push({ id: entry, at, ...draft })
     entryOf.set(slot.key, entry)
-    written = place(written, slot, { ...decision, logged: entry }).document
+    const placed = place(written, slot, { ...decision, logged: entry })
+    written = placed.document
+    if (placed.leaving) entries.push(undoneEntry(id++, at, slot.key, placed.leaving, 'replaced', entry))
   }
-  // A vaga rolada mais funda cuja chave é prefixo da marcada (D12); toda restaurada do Roll all descende de uma, porque o
-  // documento de antes está assentado (FEAT-012 D13). Sem ancestral rolada, o documento não estava: falha explícita.
+  // A vaga decidida mais funda cuja chave é prefixo da marcada (D12); toda suspensa ou restaurada descende de uma, porque
+  // o documento de antes está assentado (FEAT-012 D13). Sem ancestral decidida, ele não estava: falha explícita.
   const causeOf = (key: string) => {
     const ancestors = rolled.map(({ slot }) => slot.key).filter((rolledKey) => key.startsWith(`${rolledKey}=`))
     const nearest = ancestors.sort((a, b) => b.length - a.length)[0]
-    if (nearest === undefined) throw new Error(`Roll all marks ${key}, but no rolled slot is an ancestor of it`)
+    if (nearest === undefined) throw new Error(`The change marks ${key}, but no decided slot is an ancestor of it`)
     return { entry: entryOf.get(nearest)! }
   }
   const settled = settle(rules, written)

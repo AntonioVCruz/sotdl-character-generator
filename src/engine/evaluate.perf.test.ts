@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Book, CharacterDocument, Decision, DecisionValue, Formula } from '../content'
 import core from '../../packs/sotdl.core.json'
+import { withProfessionSlots } from '../../test-support/profession-slots'
 import { evaluate, impact, resolve, settle, type Rules } from '.'
 
 // Guarda unitária da NFR-PERF-002 (technical-design §5; ADR-008): `evaluate`, 200 execuções, p95 ≤ 20 ms, um quinto
@@ -351,6 +352,49 @@ describe('evaluate: time guard', () => {
 
     const time = p95(rules, document)
     console.info(`NFR-PERF-002 evaluate p95, core (Dwarf, six tables, Background 13, named Secret Language, adjustment): ${time.toFixed(3)} ms over ${RUNS} runs`)
+    expect(time).toBeLessThanOrEqual(LIMIT_MS)
+  })
+
+  it('NFR-PERF-002: evaluate of that Dwarf with the two professions, a type 1 and a Religious 1-2, named and with their two readings, stays under 20 ms at p95 (FEAT-032 AC-20)', () => {
+    const rules = resolve([withProfessionSlots(core) as unknown as Book], ['sotdl.core'])
+    const language = 'ancestry=dwarf/background=13/language'
+    const document = character(['sotdl.core'], {
+      ancestry: 'ancestry:dwarf',
+      adjustment: { decrease: 'attribute:strength', increase: 'attribute:intellect' },
+      [language]: 'language:secret-language',
+      'profession-1=1/language': 'language:common-tongue',
+      'profession-2=5/profession=1-2/language': { language: 'language:secret-language', name: "Thieves' Hand" },
+    })
+    const entries = {
+      'ancestry=dwarf/hated-creature': '1-2',
+      'ancestry=dwarf/age': '8-12',
+      'ancestry=dwarf/build': '9-12',
+      'ancestry=dwarf/appearance': '9-11',
+      'ancestry=dwarf/background': '13',
+      'ancestry=dwarf/personality': '9-12',
+      'profession-1': '1',
+      'profession-1=1/profession': '7',
+      'profession-2': '5',
+      'profession-2=5/profession': '1-2',
+    }
+    for (const [key, entry] of Object.entries(entries)) document.decisions[key] = { mode: 'chosen', value: entry, book: 'sotdl.core' }
+    document.decisions[`${language}=secret-language/name`] = { mode: 'written', text: "Thieves' Hand" }
+    document.decisions['profession-1=1/profession=7/name'] = { mode: 'written', text: 'Bell-counter' }
+    document.decisions['profession-2=5/profession=1-2/name'] = { mode: 'written', text: 'Fog-seller' }
+    // O que a medida cobre (§5): as dez tabelas, os três nomes, as três vagas de idioma e o ajuste, sem nada aberto.
+    const view = evaluate(rules, document)
+    expect(view.slots.filter((slot) => slot.kind === 'table' && slot.decided)).toHaveLength(10)
+    expect(view.summary.gained.professions.map((gained) => gained.name)).toEqual(['Bell-counter', 'Fog-seller'])
+    expect(view.summary.gained.languages.map((gained) => [gained.name, gained.abilities.length])).toEqual([
+      ['Common Tongue', 3],
+      ['Dwarfish', 3],
+      ["Thieves' Hand", 3],
+    ])
+    expect(view.openDecisions).toEqual([])
+    expect(view.setAside).toEqual([])
+
+    const time = p95(rules, document)
+    console.info(`NFR-PERF-002 evaluate p95, core (Dwarf, six tables, Background 13, adjustment, two named professions with readings): ${time.toFixed(3)} ms over ${RUNS} runs`)
     expect(time).toBeLessThanOrEqual(LIMIT_MS)
   })
 

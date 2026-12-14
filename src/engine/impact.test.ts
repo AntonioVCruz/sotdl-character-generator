@@ -370,3 +370,92 @@ describe('settle: the record mark (FEAT-011 AC-4)', () => {
     expect(settle(rules, toTroll, evaluate(rules, toTroll))).toEqual(settle(rules, toTroll))
   })
 })
+
+// FEAT-032 D15: uma rolagem encadeada em que a mãe cai no mesmo valor substitui também a filha. Pacote fictício: a vaga raiz
+// Craft liga a Craft Detail, uma tabela de nomes, que abre a vaga do nome.
+const craftBook: Book = {
+  format: 1,
+  id: 'test.craft',
+  name: 'Test Craft',
+  abbr: 'TC',
+  layer: 'core',
+  published: '2001',
+  components: [
+    {
+      id: 'base',
+      type: 'adds',
+      default: 'on',
+      items: [
+        { id: 'procedure:test', steps: ['step:craft'] },
+        { id: 'step:craft', name: 'Craft', page: 1, slots: { craft: { kind: 'table', name: 'Craft', table: 'table:craft' } } },
+        {
+          id: 'table:craft',
+          name: 'Craft',
+          page: 1,
+          dice: { count: 1, sides: 6 },
+          regime: 'choice',
+          entries: { '1-3': {}, '4-6': { grants: { detail: { kind: 'table', table: 'table:craft-detail' } } } },
+        },
+        { id: 'table:craft-detail', name: 'Craft Detail', page: 2, dice: { count: 1, sides: 6 }, regime: 'choice', names: true, entries: { '1-3': {}, '4-6': {} } },
+      ],
+    },
+  ],
+}
+const craftRules = resolve([craftBook], ['test.craft'])
+
+describe('impact: the slots replaced below the changed one (FEAT-032 D15)', () => {
+  const CRAFT = 'craft'
+  const DETAIL = 'craft=4-6/detail'
+  const NAME = `${DETAIL}=1-3/name`
+  const rolled = (face: number, entryKey: string, rolls: number, logged: number): Decision => ({
+    mode: 'rolled',
+    dice: [face],
+    modifier: 0,
+    total: face,
+    entry: entryKey,
+    rolls,
+    book: 'test.craft',
+    logged,
+  })
+  const named: Decision = { mode: 'written', text: 'Bell-counter', logged: 3 }
+  const before = character({ [CRAFT]: rolled(5, '4-6', 1, 1), [DETAIL]: rolled(2, '1-3', 1, 2), [NAME]: named })
+  const rerolled = (detail: Decision): CharacterDocument => ({ ...before, decisions: { ...before.decisions, [CRAFT]: rolled(6, '4-6', 2, 4), [DETAIL]: detail } })
+
+  it('FR-DEC-006, FR-DEC-015: a root rolled onto the same value with its child rolled again brings the child in replaced, with from, to and undone, and in no other list (AC-12 i)', () => {
+    const result = impact(craftRules, before, rerolled(rolled(4, '4-6', 2, 5)), CRAFT)
+    expect(result.change).toMatchObject({ key: CRAFT, from: { value: '4-6', result: { faces: [5] } }, to: { value: '4-6', result: { faces: [6] } } })
+    expect(result.undone).toEqual(rolled(5, '4-6', 1, 1))
+    expect(result.replaced).toEqual([
+      {
+        key: DETAIL,
+        from: result.before.slots.find((slot) => slot.key === DETAIL),
+        to: result.after.slots.find((slot) => slot.key === DETAIL),
+        undone: rolled(2, '1-3', 1, 2),
+      },
+    ])
+    expect(result.replaced![0]).toMatchObject({ from: { value: '1-3' }, to: { value: '4-6' } })
+    expect(rows(result.setAside)).toEqual([[NAME, named]])
+    expect(result.restored).toEqual([])
+    expect(result.stays).toEqual([])
+    expect(result.needsDialog).toBe(true)
+  })
+
+  it('FR-CHG-002, FR-DEC-015: a replaced child alone does not open the dialog: on the same entry the name stays (AC-12 ii)', () => {
+    const result = impact(craftRules, before, rerolled(rolled(3, '1-3', 2, 5)), CRAFT)
+    expect(result.replaced?.map((item) => [item.key, item.undone])).toEqual([[DETAIL, rolled(2, '1-3', 1, 2)]])
+    expect(result.stays.map((item) => item.key)).toEqual([NAME])
+    expect(result.needsDialog).toBe(false)
+  })
+
+  it('FR-CHG-004, FR-DEC-023: without a replaced child the field is absent: a change of one slot, a restored or set-aside child, and a null key', () => {
+    const away = settle(craftRules, replacing(before, CRAFT, rolled(1, '1-3', 2, 4))).document
+    const leaving = impact(craftRules, before, away, CRAFT)
+    expect(leaving.setAside.map((item) => item.key)).toEqual([DETAIL, NAME])
+    expect(leaving).not.toHaveProperty('replaced')
+    const back = impact(craftRules, away, replacing(away, CRAFT, rolled(4, '4-6', 3, 5)), CRAFT)
+    expect(back.restored.map((item) => item.key)).toEqual([DETAIL, NAME])
+    expect(back).not.toHaveProperty('replaced')
+    const empty = character({})
+    expect(impact(craftRules, empty, replacing(empty, CRAFT, rolled(1, '1-3', 1, 1)), null)).not.toHaveProperty('replaced')
+  })
+})

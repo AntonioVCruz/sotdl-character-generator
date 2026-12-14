@@ -7,6 +7,7 @@ import {
   type Decision,
   type DecisionEntry,
   type DecisionValue,
+  type EntryKey,
   type PackSource,
 } from '../content'
 import { cryptoRandomSource, rollDice, type RandomSource } from '../dice'
@@ -26,7 +27,20 @@ import {
   type SlotView,
 } from '../engine'
 import type { CharacterRepository, LastStepStore } from '../storage'
-import { change, decline, markEntries, nextLogId, rollAllChange, type Change, type ChangeRequest, type RolledSlot } from './changes'
+import {
+  change,
+  childrenToRoll,
+  decline,
+  markEntries,
+  nextLogId,
+  place,
+  rollAllChange,
+  type Change,
+  type ChangeRequest,
+  type Declined,
+  type Evaluated,
+  type RolledSlot,
+} from './changes'
 
 // Sessão do personagem (technical-design §3.2): store externo lido pelo React com `useSyncExternalStore`
 // (ADR-006). Os comandos são os únicos que escrevem (ADR-004 §5), e cada decisão registrada vai ao log (FEAT-009 §3.3).
@@ -55,7 +69,8 @@ export type OpenFailure = 'not-found' | 'storage-unavailable' | 'unreadable' | '
 
 /**
  * Mudança calculada à espera de Apply ou Keep (FEAT-011 §3.2; SCR-WEB-007). O documento e a visão na tela são os de antes.
- * O Roll all undecided (FEAT-010 D8) é uma pendente só, com a etapa, as vagas na ordem e o `impact` sem `change`.
+ * O Roll all undecided (FEAT-010 D8) é uma pendente só, com a etapa, as vagas roladas na ordem, também as da cascata
+ * (FEAT-032 §3.3), e o `impact` sem `change`.
  */
 export type PendingChange =
   | { kind: 'decide' | 'roll' | 'enter' | 'clear' | 'write'; key: string; impact: Impact }
@@ -238,6 +253,12 @@ export function createRulesLoader(packs: PackSource = {}): LoadRules {
   }
 }
 
+/** Um elo do `choose` (FEAT-032 §3.3): a vaga `table` e a entrada dela. */
+export interface ChooseLink {
+  key: string
+  value: EntryKey
+}
+
 type EntitySlot = Extract<SlotView, { kind: 'choose-entity' }>
 
 /**
@@ -303,6 +324,14 @@ type SlotChangeKind = Exclude<PendingChange['kind'], 'roll-all'>
 type DiceDecision = Extract<Decision, { mode: 'rolled' | 'entered' }>
 type LogDraft = Omit<DecisionEntry, 'id' | 'at'>
 type Ready = Extract<Snapshot, { status: 'ready' }>
+
+/** Os elos existem (FEAT-032 §3.3): cada valor é uma entrada, e cada vaga seguinte, a da tabela que a entrada liga. */
+function areLinked(table: TableSlot['table'], [link, next, ...rest]: ChooseLink[]): boolean {
+  const entry = table.entries.find((candidate) => candidate.key === link.value)
+  if (!entry || !next) return entry !== undefined
+  const linked = entry.grants.find((grant) => grant.kind === 'table' && grant.slot === next.key)
+  return linked?.kind === 'table' && areLinked(linked.table, [next, ...rest])
+}
 
 const named = (rules: Rules, id: string) => {
   const item = rules.items.get(id)
@@ -477,6 +506,12 @@ export function createCharacterSession({
     return Promise.resolve({ ok: false, reason: 'needs-confirmation' })
   }
 
+  /** O pipeline comum de uma mudança de várias decisões (FEAT-032 §3.3): `rollAllChange` no lugar de `change`. */
+  function offerAll(before: Ready, slots: RolledSlot[], key: string | null, pending: (result: Impact) => PendingChange): Promise<DecideResult> {
+    const at = now().toISOString()
+    return offer(before, rollAllChange(before.rules, before.document, slots, at), at, key, pending)
+  }
+
   const liveSlot = (key: string) => (snapshot.status === 'ready' ? snapshot.view.slots.find((slot) => slot.key === key) : undefined)
 
   /** Recusas antes de qualquer vaga: sem personagem aberto, ou com uma mudança pendente (FR-CHG-009; AC-12). */
@@ -519,6 +554,39 @@ export function createCharacterSession({
     return recorded.mode === 'rolled'
       ? { ...recorded, modifier, total, entry: entry.key, rolls: (prior ?? 0) + 1, book }
       : { ...recorded, modifier, total, entry: entry.key, ...(prior !== undefined && { rolls: prior }), book }
+  }
+
+  /**
+   * A vaga como estava antes do comando: a da visão de antes ou, ainda não gerada nela, a do candidato, sem decisão. É
+   * dela que as regras de escrita e o contador tiram a ativa (FEAT-032 D16).
+   */
+  function asBefore(before: Ready, slot: TableSlot): TableSlot {
+    const live = before.view.slots.find((found): found is TableSlot => found.kind === 'table' && found.key === slot.key)
+    return live ?? { ...slot, decided: false }
+  }
+
+  /**
+   * A cascata de uma rolagem (FEAT-032 §3.2, "Contrato da cascata"; FR-DEC-006): rola as vagas dadas, na ordem, e depois,
+   * a cada reavaliação do candidato, as filhas que `childrenToRoll` manda rolar, até não haver mais. Devolve as roladas na
+   * ordem das vagas da visão final, ou `null` se um total não cai em entrada nenhuma.
+   */
+  function cascade(before: Ready, slots: DiceSlot[]): RolledSlot[] | null {
+    const rolled: RolledSlot[] = []
+    let candidate: Evaluated = before
+    for (let level = slots; level.length > 0; ) {
+      let { document } = candidate
+      for (const slot of level) {
+        const faces = rollDice(slot.kind === 'table' ? slot.table.dice : slot.dice, random)
+        const decision = diceDecision(slot, { dice: faces }, priorRolls(before, slot))
+        if (!decision) return null
+        rolled.push({ slot, decision, draft: logDraft(before.rules, slot, decision) })
+        document = place(document, slot, decision).document
+      }
+      candidate = { document, view: evaluate(before.rules, document) }
+      level = childrenToRoll(before, candidate, level).map((child) => asBefore(before, child))
+    }
+    const order = new Map(candidate.view.slots.map((slot, index) => [slot.key, index]))
+    return rolled.sort((a, b) => order.get(a.slot.key)! - order.get(b.slot.key)!)
   }
 
   /**
@@ -629,16 +697,46 @@ export function createCharacterSession({
     /**
      * Rola o dado de uma tabela ou de um efeito com dado (FR-DEC-005, 007; FR-STEP-014): o único passo impuro (ADR-004
      * §5). Na vaga decidida, é o Reroll, ou a troca de modo para Roll numa escolhida (FR-DEC-015, 018). O dado rola uma
-     * vez, aqui; o Apply grava o candidato sem rolar de novo (D1).
+     * vez, aqui; o Apply grava o candidato sem rolar de novo (D1). Na vaga `table`, rola também a cascata, numa escrita só
+     * (FEAT-032 §3.3; FR-DEC-006, 016).
      */
     async roll(key: string): Promise<DecideResult> {
       const slot = diceSlot(key)
       if ('ok' in slot) return slot
       const before = snapshot as Ready
-      const faces = rollDice(slot.kind === 'table' ? slot.table.dice : slot.dice, random)
-      const decision = diceDecision(slot, { dice: faces }, priorRolls(before, slot))
-      if (!decision) return { ok: false, reason: 'invalid-value' }
-      return record(before, slot, 'roll', decision)
+      const rolled = cascade(before, [slot])
+      if (!rolled) return { ok: false, reason: 'invalid-value' }
+      return offerAll(before, rolled, key, (result) => ({ kind: 'roll', key, impact: result }))
+    },
+
+    /**
+     * Choose em vários níveis (FEAT-032 §3.3; D10, D16): a entrada de uma vaga `table` e, em cada elo seguinte, a da
+     * tabela que a entrada anterior liga, com um diálogo e uma gravação. Os primeiros elos iguais à ativa são pulados; se
+     * nada muda, `ok` sem gravar. Cada elo segue a ativa de antes do comando, então a guardada que o elo anterior
+     * restauraria continua guardada; se a entrada é a dela, o elo não muda nada, e ela volta como foi gravada.
+     */
+    async choose(links: ChooseLink[]): Promise<DecideResult> {
+      const refused = blocked()
+      if (refused) return refused
+      const before = snapshot as Ready
+      const first = links.length > 0 ? liveSlot(links[0].key) : undefined
+      if (!first) return { ok: false, reason: 'unknown-slot' }
+      if (first.kind !== 'table' || !areLinked(first.table, links)) return { ok: false, reason: 'invalid-value' }
+      const chosen: RolledSlot[] = []
+      let candidate: Evaluated = before
+      for (const { key, value } of links) {
+        const live = candidate.view.slots.find((slot) => slot.key === key) as TableSlot
+        if (isCurrent(live, value)) continue
+        const slot = asBefore(before, live)
+        const rolls = priorRolls(before, slot)
+        const decision: Decision = { mode: 'chosen', value, book: slot.table.provenance.book, ...(rolls !== undefined && { rolls }) }
+        chosen.push({ slot, decision, draft: logDraft(before.rules, slot, decision) })
+        const { document } = place(candidate.document, slot, decision)
+        candidate = { document, view: evaluate(before.rules, document) }
+      }
+      if (chosen.length === 0) return { ok: true }
+      const { key } = chosen[0].slot
+      return offerAll(before, chosen, key, (result) => ({ kind: 'decide', key, impact: result }))
     },
 
     /**
@@ -691,8 +789,9 @@ export function createCharacterSession({
     /**
      * Roll all undecided (FEAT-010 §3.2; FR-DEC-023, 016; D7, D8, D12): rola, num comando, as vagas de `rollAllKeys`, na
      * ordem, e grava numa escrita (D11 da FEAT-007; C2). Cada uma pela regra "vaga aberta", com `rolls` = o da prévia + 1.
-     * Nenhuma ativa sai; com restauradas, uma pendente `roll-all`. Sem vaga elegível (ou etapa desconhecida),
-     * `nothing-to-roll`. O Apply grava o candidato sem rolar de novo; o Keep descarta os dados (FEAT-011 D1).
+     * Rola também a cascata de cada uma (FEAT-032 §3.2). Nenhuma ativa sai; com restauradas, uma pendente `roll-all`. Sem
+     * vaga elegível (ou etapa desconhecida), `nothing-to-roll`. O Apply grava o candidato sem rolar de novo; o Keep
+     * descarta os dados (FEAT-011 D1).
      */
     async rollAll(stepId: string): Promise<DecideResult> {
       const refused = blocked()
@@ -700,16 +799,10 @@ export function createCharacterSession({
       const before = snapshot as Ready
       const keys = rollAllKeys(before.view, stepId)
       if (keys.length === 0) return { ok: false, reason: 'nothing-to-roll' }
-      const rolled: RolledSlot[] = []
-      for (const key of keys) {
-        const slot = liveSlot(key) as TableSlot
-        const decision = diceDecision(slot, { dice: rollDice(slot.table.dice, random) }, priorRolls(before, slot))
-        if (!decision) return { ok: false, reason: 'invalid-value' }
-        rolled.push({ slot, decision, draft: logDraft(before.rules, slot, decision) })
-      }
-      const at = now().toISOString()
-      const proposed = rollAllChange(before.rules, before.document, rolled, at)
-      return offer(before, proposed, at, null, (result) => ({ kind: 'roll-all', step: stepId, keys, impact: result }))
+      const rolled = cascade(before, keys.map((key) => liveSlot(key) as TableSlot))
+      if (!rolled) return { ok: false, reason: 'invalid-value' }
+      const all = rolled.map(({ slot }) => slot.key)
+      return offerAll(before, rolled, null, (result) => ({ kind: 'roll-all', step: stepId, keys: all, impact: result }))
     },
 
     /**
@@ -740,24 +833,29 @@ export function createCharacterSession({
 
     /**
      * Keep current (FR-CHG-009): tira a mudança pendente; o documento fica como estava, e nada é gravado. Numa rerrolagem
-     * (pendente `roll` com `undone`), grava só o registro da recusa (FR-CHG-010; D5; emenda M1): a `decision` do valor
-     * recusado e a `undone` `declined`, e o contador na ativa. Como no `confirm`, o snapshot muda antes da gravação, já
-     * sem `pending`; a falha mantém esse estado com `save: 'failed'` (FR-CHAR-010).
+     * (pendente `roll` com `undone`), grava só o registro da recusa (FR-CHG-010; D5; emenda M1): por tabela rolada, a
+     * `decision` do valor recusado e a `undone` `declined`, e o contador em cada vaga que tinha ativa antes do comando: a de
+     * `impact.change.from` e as de `impact.replaced` (FEAT-032 §3.3). Como no `confirm`, o snapshot muda antes da gravação,
+     * já sem `pending`; a falha mantém esse estado com `save: 'failed'` (FR-CHAR-010).
      */
     async keep(): Promise<DecideResult> {
       if (snapshot.status !== 'ready' || !snapshot.pending) return { ok: false, reason: 'no-pending' }
       const { pending } = snapshot
       const proposed = proposal
       const kept = settled(snapshot)
-      const from = pending.impact.change?.from
-      const refused = pending.kind === 'roll' ? proposed?.document.decisions[pending.key] : undefined
-      const [entry] = proposed?.entries ?? []
-      if (pending.kind !== 'roll' || !pending.impact.undone || !from || !refused || entry?.kind !== 'decision') {
+      const { change: changed, undone, replaced = [] } = pending.impact
+      if (pending.kind !== 'roll' || !undone || !proposed) {
         set(kept)
         return { ok: true }
       }
+      const hadActive = [changed, ...replaced]
+      const refused = proposed.entries.flatMap((entry): Declined[] => {
+        if (entry.kind !== 'decision') return []
+        const from = hadActive.find((item) => item?.key === entry.slot)?.from
+        return [{ refused: proposed.document.decisions[entry.slot], draft: entry, ...(from && { from }) }]
+      })
       const at = now().toISOString()
-      const declined = decline(kept.document, from, refused, entry, at)
+      const declined = decline(kept.document, refused, at)
       const document = { ...declined.document, revision: kept.document.revision + 1, updatedAt: at }
       return apply(kept, document, evaluate(kept.rules, document))
     },

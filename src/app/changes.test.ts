@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { characterDocumentSchema, type Book, type CharacterDocument, type Decision, type LogEntry } from '../content'
 import { evaluate, resolve, settle, type SlotView } from '../engine'
 import { change, nextLogId, place, remove, rollAllChange, type DecisionDraft } from './changes'
+import { childrenToRoll, decline } from './changes'
 
 // Pacote fictício (FEAT-011 §3.2, AC-10): a Gnome concede duas tabelas, e a entrada 17 da Past tem um efeito de dado
 // (a neta `roll-effect`); a Troll concede um valor a escolher.
@@ -376,5 +377,83 @@ describe('the Roll all undecided candidate (FEAT-010 §3.2)', () => {
       { id: 6, kind: 'decision', slot: PAST },
       { id: 7, kind: 'restored', slot: MADNESS, ref: 4, cause: { entry: 6 } },
     ])
+  })
+})
+
+// FEAT-032 §3.2 e §3.3: a mudança de várias decisões com a ativa que sai, a recusa de várias, e as filhas da cascata.
+describe('a change of several decisions (FEAT-032 §3.3)', () => {
+  it('FR-DEC-015, FR-LOG-007, FR-CHG-011: a slot with an active one is replaced: its undone entry follows its decision, before the next slot and the marks', () => {
+    const result = rollAllChange(rules, gnome, [rolledIn(gnome, FOE, rolledEntry('1-20', [7])), rolledIn(gnome, PAST, rolledEntry('5-16', [3, 3, 3]))], AT)
+    expect(shapes(result.entries)).toEqual([
+      { id: 5, kind: 'decision', slot: FOE },
+      { id: 6, kind: 'undone', slot: FOE, ref: 2, reason: 'replaced', by: 5 },
+      { id: 7, kind: 'decision', slot: PAST },
+      { id: 8, kind: 'undone', slot: PAST, ref: 3, reason: 'replaced', by: 7 },
+      { id: 9, kind: 'set-aside', slot: MADNESS, ref: 4, cause: { entry: 7 } },
+    ])
+    expect(result.document.decisions[FOE]).toEqual({ ...rolledEntry('1-20', [7]), logged: 5 })
+    expect(result.document.decisions[PAST]).toEqual({ ...rolledEntry('5-16', [3, 3, 3]), logged: 7 })
+    expect(result.document).not.toHaveProperty('earlier')
+    expect(characterDocumentSchema.parse(result.document)).toEqual(result.document)
+  })
+
+  it('FR-CHG-010, FR-DEC-016: decline logs a decision and a declined entry per roll, in order, and raises the counter only where there was an active one', () => {
+    const { document, entries } = decline(
+      gnome,
+      [
+        { refused: rolledEntry('1-20', [7], 2), draft: draft(FOE, '1-20'), from: slotOf(gnome, FOE) },
+        { refused: rolledEntry('5-16', [3, 3, 3], 1), draft: draft(PAST, '5-16') },
+      ],
+      AT,
+    )
+    expect(shapes(entries)).toEqual([
+      { id: 5, kind: 'decision', slot: FOE },
+      { id: 6, kind: 'undone', slot: FOE, ref: 5, reason: 'declined' },
+      { id: 7, kind: 'decision', slot: PAST },
+      { id: 8, kind: 'undone', slot: PAST, ref: 7, reason: 'declined' },
+    ])
+    expect(document.decisions).toEqual({ ...gnome.decisions, [FOE]: { ...entry('1-20', 2), rolls: 2 } })
+    expect(document.log).toEqual([...gnome.log, ...entries])
+    expect(characterDocumentSchema.parse(document)).toEqual(document)
+  })
+})
+
+describe('the children a cascade rolls (FEAT-032 §3.2)', () => {
+  // A vaga raiz Craft liga a Craft Detail.
+  const craftRules = resolve(
+    [
+      {
+        ...book,
+        id: 'test.craft',
+        components: [
+          {
+            id: 'base',
+            type: 'adds',
+            default: 'on',
+            items: [
+              { id: 'procedure:test', steps: ['step:craft'] },
+              { id: 'step:craft', name: 'Craft', page: 1, slots: { craft: { kind: 'table', name: 'Craft', table: 'table:craft' } } },
+              { id: 'table:craft', name: 'Craft', page: 1, dice: { count: 1, sides: 6 }, regime: 'choice', entries: { '1-6': { grants: { detail: { kind: 'table', table: 'table:detail' } } } } },
+              { id: 'table:detail', name: 'Detail', page: 2, dice: { count: 1, sides: 6 }, regime: 'choice', entries: { '1-6': {} } },
+            ],
+          },
+        ],
+      },
+    ],
+    ['test.craft'],
+  )
+  const CRAFT = 'craft'
+  const DETAIL = 'craft=1-6/detail'
+  const evaluated = (document: CharacterDocument) => ({ document, view: evaluate(craftRules, document) })
+
+  it('FR-DEC-023, FR-DEC-006: only the table children of the rolled slots, in the same step (AC-13)', () => {
+    const before = evaluated(character({}))
+    const candidate = evaluated(character({ [CRAFT]: entry('1-6', 1, 'test.craft') }))
+    const root = before.view.slots[0]
+    expect(childrenToRoll(before, candidate, [root]).map((slot) => slot.key)).toEqual([DETAIL])
+    expect(childrenToRoll(before, candidate, [])).toEqual([])
+    // Hoje toda filha fica na etapa da mãe: a visão é mudada à mão para pôr a filha noutra etapa.
+    const slots = candidate.view.slots.map((slot) => (slot.key === DETAIL ? { ...slot, stepId: 'step:other' } : slot))
+    expect(childrenToRoll(before, { ...candidate, view: { ...candidate.view, slots } }, [root])).toEqual([])
   })
 })

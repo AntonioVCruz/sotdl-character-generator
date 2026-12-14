@@ -29,7 +29,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
       `isValid`, `decide` com os valores novos, `write` com `approved`, `logDraft`.
       Pronto quando: os testes do AC-15 e do AC-16 e o de abertura do AC-17 passam; typecheck e lint verdes.
 
-- [ ] T6 — Sessão: cascata, `impact`, `choose` e guardas de tempo (design §3.2 "Contrato da cascata" e "As substituídas no `impact`", §3.3, §5; D9, D15, D16)
+- [x] T6 — Sessão: cascata, `impact`, `choose` e guardas de tempo (design §3.2 "Contrato da cascata" e "As substituídas no `impact`", §3.3, §5; D9, D15, D16)
       A mudança de várias decisões no `changes.ts`, com a ativa que sai; a cascata em `roll` e `rollAll`, com a filha rolada de novo quando a mãe cai no mesmo valor; o `replaced` no `engine/impact.ts`; `choose`; o `decline` com várias e o `keep` com um par por tabela rolada, subindo o contador de cada vaga rolada que tinha ativa. As duas guardas da §5.
       Pronto quando: os testes do AC-12 (com os casos i a iv), AC-13 (com a profundidade), AC-14 (com os casos i a iii) e AC-20 passam; o caso que discrimina do AC-12 foi visto falhar com o `impact` antigo, e o do AC-14 (i), com os elos do `choose` aplicados sobre o documento do elo anterior (dizer como no relato da tarefa); os de Roll all e de rerrolagem das FEAT-010 a 012 e o `impact.test.ts` de hoje passam sem mudança; typecheck e lint verdes.
 

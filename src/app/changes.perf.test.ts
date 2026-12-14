@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import core from '../../packs/sotdl.core.json'
+import { withProfessionSlots } from '../../test-support/profession-slots'
 import type { Book, CharacterDocument, Decision } from '../content'
 import { evaluate, impact, resolve, rollAllKeys, type SlotView } from '../engine'
 import { rollAllChange, type RolledSlot } from './changes'
+import { createCharacterSession } from './session'
 
 // Guarda unitária da NFR-PERF-002 para o Roll all undecided (FEAT-010 §5, AC-13; D10): o candidato com faces fixas,
 // o `settle` dele e o `impact` com `key` nulo, 200 execuções, p95 ≤ 20 ms, um quinto de 100 ms, como as guardas da
@@ -130,6 +132,71 @@ describe('Roll all undecided: time guard (FEAT-010)', () => {
 
     const time = p95Of(run)
     console.info(`NFR-PERF-002 Roll all candidate + settle + impact(null) p95, core (Dwarf, Background 13, language restored): ${time.toFixed(3)} ms over ${RUNS} runs`)
+    expect(time).toBeLessThanOrEqual(LIMIT_MS)
+  })
+})
+
+describe('the Roll all cascade of the professions: time guard (FEAT-032)', () => {
+  it('NFR-PERF-002: the whole Roll all command of Professions & languages (two types, two professions, the reevaluations, the change, settle and impact), on a complete Dwarf, stays under 20 ms at p95 (FEAT-032 AC-20)', async () => {
+    const rules = resolve([withProfessionSlots(core) as unknown as Book], ['sotdl.core'])
+    const language = 'ancestry=dwarf/background=13/language'
+    const entryOf = (value: string, logged: number): Decision => ({ mode: 'chosen', value, book: 'sotdl.core', logged })
+    const before: CharacterDocument = {
+      schema: 1,
+      id: 'c1',
+      contentVersion: '0.0.0',
+      revision: 11,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      sources: { order: ['sotdl.core'] },
+      decisions: {
+        ancestry: { mode: 'chosen', value: 'ancestry:dwarf', logged: 1 },
+        'ancestry=dwarf/hated-creature': entryOf('1-2', 2),
+        'ancestry=dwarf/age': entryOf('8-12', 3),
+        'ancestry=dwarf/build': entryOf('9-12', 4),
+        'ancestry=dwarf/appearance': entryOf('9-11', 5),
+        'ancestry=dwarf/background': entryOf('13', 6),
+        'ancestry=dwarf/personality': entryOf('9-12', 7),
+        [language]: { mode: 'chosen', value: 'language:secret-language', logged: 8 },
+        [`${language}=secret-language/name`]: { mode: 'written', text: "Thieves' Hand", logged: 9 },
+        adjustment: { mode: 'chosen', value: { decrease: 'attribute:strength', increase: 'attribute:intellect' }, logged: 10 },
+      },
+      text: {},
+      log: [],
+    }
+    // Faces fixas: d6 1 e 5, d20 10 e 10 (o sorteio é a face menos 1).
+    const draws = [0, 4, 9, 9]
+    let drawn = 0
+    const session = createCharacterSession({
+      repository: { list: async () => [], get: async () => before, save: async () => undefined, delete: async () => undefined },
+      loadRules: async () => rules,
+      now: () => new Date(AT),
+      random: () => draws[drawn++],
+    })
+    // O comando da sessão até o snapshot novo, que sai antes da gravação (D11 da FEAT-007); a abertura e a gravação ficam
+    // fora da medida. Cada execução parte do mesmo documento.
+    const samples: number[] = []
+    for (let i = 0; i < RUNS; i++) {
+      await session.open('c1')
+      drawn = 0
+      const start = performance.now()
+      const rolling = session.rollAll('step:professions-languages')
+      samples.push(performance.now() - start)
+      const snapshot = session.getSnapshot()
+      if (snapshot.status !== 'ready') throw new Error('expected ready')
+      expect(snapshot.save).toBe('saving')
+      expect(snapshot.document.log.map((logged) => logged.slot)).toEqual([
+        'profession-1',
+        'profession-1=1/profession',
+        'profession-2',
+        'profession-2=5/profession',
+      ])
+      expect(drawn).toBe(4)
+      await rolling
+    }
+    samples.sort((a, b) => a - b)
+    const time = samples[Math.ceil(0.95 * RUNS) - 1]
+    console.info(`NFR-PERF-002 Roll all command p95, core (complete Dwarf, two types and two professions): ${time.toFixed(3)} ms over ${RUNS} runs`)
     expect(time).toBeLessThanOrEqual(LIMIT_MS)
   })
 })
