@@ -203,7 +203,7 @@ export const outOfRange = ([min, max]: [number, number]) => `Enter a value from 
 
 /** Cálculo de um resultado (FR-DEC-007): sempre com o modificador, mesmo +0. */
 export function resultCalc(dice: string, result: TableResult | DiceResult): string {
-  if (result.mode === 'chosen' || result.mode === 'written') return ''
+  if (result.mode === 'chosen' || result.mode === 'written' || result.mode === 'traded') return ''
   const shown = result.mode === 'rolled' ? `Rolled ${dice}: ${result.faces.join(' + ')}` : `Entered for ${dice}: ${result.sum}`
   return `${shown} · Modifier ${formatModifier(result.modifier)} · Total ${result.total}`
 }
@@ -280,7 +280,7 @@ export function abilitiesText(abilities: Ability[]): string {
 
 /** A origem de um idioma ganho: a ancestralidade pelo nome; o resultado pela tabela e a faixa; várias, cada uma com o que dá. */
 export function languageOrigin(language: GainedLanguage): string {
-  const name = ({ origin }: GainedLanguage['origins'][number]) => (origin.kind === 'ancestry' ? origin.name : resultOrigin(origin))
+  const name = ({ origin }: GainedLanguage['origins'][number]) => (origin.kind === 'ancestry' ? origin.name : origin.kind === 'trade' ? origin.label : resultOrigin(origin))
   if (language.origins.length === 1) return name(language.origins[0])
   return language.origins.map((origin) => `${name(origin)} (${origin.abilities.join(', ')})`).join(', ')
 }
@@ -404,7 +404,7 @@ export interface ImpactWording {
 /** Valor curto de uma vaga decidida, para o título: faixa na tabela, total no efeito, nome ou número nas escolhas. */
 function shortValue(slot: SlotView | undefined, nameOf: (id: string) => string): string | null {
   if (!slot?.decided) return null
-  if (slot.kind === 'table') return slot.result ? (slot.result.mode === 'written' ? OWN_RESULT : rangeText(slot.result.entry)) : null
+  if (slot.kind === 'table') return slot.result ? (slot.result.mode === 'written' ? OWN_RESULT : 'entry' in slot.result ? rangeText(slot.result.entry) : null) : null
   if (slot.kind === 'roll-effect') return slot.result ? String(slot.result.total) : null
   if (slot.kind === 'choose-entity') return nameOf(String(slot.value))
   if (slot.kind === 'name') return slot.value ?? null
@@ -489,7 +489,8 @@ function entryValue(table: TableView, key: string): string {
 export function resultParts(slot: Extract<SlotView, { kind: 'table' }>): LineParts {
   const title = slot.table.name
   const { result } = slot
-  if (!result) return { title, value: '' }
+  // A troca (FEAT-032) ganha o texto dela na T8; nenhuma vaga do conteúdo a tem até a T9.
+  if (!result || result.mode === 'traded') return { title, value: '' }
   if (result.mode === 'written') return { title, value: '', mode: 'written', text: result.text }
   return { title, value: entryValue(slot.table, result.entry), mode: result.mode }
 }

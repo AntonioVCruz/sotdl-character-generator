@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Book, CharacterDocument } from '../content'
 import core from '../../packs/sotdl.core.json'
+import { withProfessionSlots } from '../../test-support/profession-slots'
 import { ancestryDetail, evaluate, preview, resolve } from '.'
 
 // O pacote oficial real (validado pelo schema em src/content/core-pack.test.ts), com os valores da §4.
@@ -390,7 +391,7 @@ describe('languages and result grants with the core pack (FEAT-012)', () => {
     expect(slot?.kind === 'choose-entity' && slot.options.every((option) => option.provenance.page === 10)).toBe(true)
     expect(storyOf(view)).toMatchObject({ status: 'open', decided: 6, open: 1, total: 7 })
     expect(view.openDecisions).toEqual([
-      { key: LANGUAGE, kind: 'choose-entity', stepId: STORY, source: DWARF_BACKGROUND, of: 'language', from: FROM_13 },
+      { key: LANGUAGE, kind: 'choose-entity', stepId: STORY, source: DWARF_BACKGROUND, of: 'language', abilities: ['speak'], from: FROM_13 },
     ])
   })
 
@@ -422,6 +423,7 @@ describe('languages and result grants with the core pack (FEAT-012)', () => {
         kind: 'name',
         stepId: STORY,
         source: { id: 'language:secret-language', name: 'Secret Language' },
+        of: 'language',
         entity: { id: 'language:secret-language', name: 'Secret Language' },
         from: FROM_13,
       },
@@ -445,7 +447,7 @@ describe('languages and result grants with the core pack (FEAT-012)', () => {
     expect(switched.setAside).toEqual([expect.objectContaining({ key: NAME, reason: 'not-generated', parent: LANGUAGE })])
   })
 
-  it('FR-STEP-015, FR-CONT-008: Background 12 gains Artisan from Common Professions 3, with no new slot; the entry views carry the grants; a written Background grants nothing (AC-5)', () => {
+  it('FR-STEP-015, FR-CONT-008: Background 12 gains Artisan from Common Professions 3, with only the optional name slot; the entry views carry the grants; a written Background grants nothing (AC-5)', () => {
     const view = evaluate(rules, story('12'))
     expect(view.summary.gained.professions).toEqual([
       {
@@ -455,13 +457,15 @@ describe('languages and result grants with the core pack (FEAT-012)', () => {
         origin: { kind: 'table', key: BACKGROUND, stepId: STORY, table: DWARF_BACKGROUND, entry: '12' },
       },
     ])
-    expect(view.slots.map((slot) => slot.key)).toEqual(evaluate(rules, story('2')).slots.map((slot) => slot.key))
+    const without = evaluate(rules, story('2')).slots.map((slot) => slot.key)
+    const after = without.indexOf(BACKGROUND) + 1
+    expect(view.slots.map((slot) => slot.key)).toEqual([...without.slice(0, after), `${BACKGROUND}=12/profession`, ...without.slice(after)])
     const background = slotAt(view, BACKGROUND)
     const entries = background?.kind === 'table' ? background.table.entries : []
     expect(entries.find((entry) => entry.key === '12')?.grants).toEqual([
       { id: 'profession', kind: 'profession', table: { id: 'table:common-professions', name: 'Common Professions' }, entry: '3', name: 'Artisan' },
     ])
-    expect(entries.find((entry) => entry.key === '13')?.grants).toEqual([{ id: 'language', kind: 'language', slot: LANGUAGE }])
+    expect(entries.find((entry) => entry.key === '13')?.grants).toEqual([{ id: 'language', kind: 'language', slot: LANGUAGE, abilities: ['speak'] }])
     expect(entries.filter((entry) => entry.grants.length > 0).map((entry) => entry.key)).toEqual(['12', '13'])
 
     const written = story('2', { [BACKGROUND]: { mode: 'written', text: 'Kept the forge of a dead uncle.', book: 'sotdl.core' } })
@@ -491,5 +495,255 @@ describe('languages and result grants with the core pack (FEAT-012)', () => {
         { abilities: ['speak'], origin: ORIGIN_13 },
       ],
     })
+  })
+})
+
+// FEAT-032: as vagas de profissão com o pacote real. Até a T9, a etapa ganha as vagas pelo ajudante de teste.
+describe('profession slots with the core pack (FEAT-032)', () => {
+  const CORE = 'sotdl.core'
+  const STEP = 'step:professions-languages'
+  const withSlots = resolve([withProfessionSlots(core) as unknown as Book], [CORE])
+  const P1 = 'profession-1'
+  const P2 = 'profession-2'
+  const BACKGROUND = 'ancestry=dwarf/background'
+  const STORY = ['hated-creature', 'age', 'build', 'appearance', 'background', 'personality'].map((grant) => `ancestry=dwarf/${grant}`)
+  const ref = (slug: string, name: string) => ({ id: `table:${slug}`, name })
+  const TYPES = ref('profession-types', 'Profession Types')
+  const COMMON = ref('common-professions', 'Common Professions')
+  const CRIMINAL = ref('criminal-professions', 'Criminal Professions')
+  const DWARF_BACKGROUND = ref('dwarf-background', 'Dwarf Background')
+
+  type Decisions = CharacterDocument['decisions']
+  const entry = (value: string) => ({ mode: 'chosen' as const, value, book: CORE })
+  const traded = (trade: string) => ({ mode: 'chosen' as const, value: { trade } })
+  const picked = (id: string) => ({ mode: 'chosen' as const, value: `language:${id}` })
+  const named = (text: string) => ({ mode: 'written' as const, text })
+  const person = (ancestry: string | null, decisions: Decisions = {}): CharacterDocument => {
+    const document = character(ancestry === null ? {} : { ancestry: `ancestry:${ancestry}` })
+    Object.assign(document.decisions, decisions)
+    return document
+  }
+  /** O Dwarf com as seis tabelas da Story escolhidas, a Background pela `background`. */
+  const dwarf = (background: string, decisions: Decisions = {}) =>
+    person('dwarf', { ...Object.fromEntries(STORY.map((key, i) => [key, entry(key === BACKGROUND ? background : ['1-2', '3', '3', '3-4', '', '3'][i])])), ...decisions })
+  const see = (document: CharacterDocument, pack = withSlots) => evaluate(pack, document)
+  type View = ReturnType<typeof evaluate>
+  const slotAt = (view: View, key: string) => view.slots.find((slot) => slot.key === key)
+  const stepAt = (view: View, id: string) => view.steps.find((step) => step.id === id)!
+  const openKeys = (view: View) => view.openDecisions.map((decision) => decision.key)
+
+  it('FR-STEP-016, FR-FLOW-010: with Dwarf and with Human, the step has the two root slots, with label, no source and roll, choose and trade; two are open (AC-3)', () => {
+    for (const ancestry of ['dwarf', 'human']) {
+      const view = see(person(ancestry))
+      const roots = view.slots.filter((slot) => slot.stepId === STEP && slot.source === null)
+      expect(roots.map((slot) => [slot.key, slot.kind, slot.label, slot.decided])).toEqual([
+        [P1, 'table', 'Profession 1', false],
+        [P2, 'table', 'Profession 2', false],
+      ])
+      for (const root of roots) {
+        if (root.kind !== 'table') throw new Error('not a table slot')
+        expect(root).toMatchObject({ grant: root.key, table: { ...TYPES, regime: 'choice', modes: ['roll', 'choose', 'trade'], provenance: { page: 23 } } })
+        expect(root.table.trade).toEqual([
+          { id: 'speak', abilities: ['speak'], slot: `${root.key}=speak/language` },
+          { id: 'read', abilities: ['read'], slot: `${root.key}=read/language` },
+        ])
+        expect(root.table.names).toBeUndefined()
+      }
+      // As raízes não têm origem noutra etapa; no Human, a vaga dele (FEAT-016) conta junto e abre a etapa.
+      const human = ancestry === 'human'
+      expect(stepAt(view, STEP)).toMatchObject({ regime: 'choice', status: human ? 'open' : 'not-started', decided: 0, open: human ? 3 : 2, total: human ? 3 : 2 })
+      expect(view.openDecisions.filter((decision) => decision.kind === 'table' && decision.stepId === STEP)).toEqual([
+        { key: P1, kind: 'table', stepId: STEP, source: null, label: 'Profession 1', table: TYPES },
+        { key: P2, kind: 'table', stepId: STEP, source: null, label: 'Profession 2', table: TYPES },
+      ])
+    }
+  })
+
+  it('FR-FLOW-004, FR-CHAR-006: with no ancestry the step is locked and Ancestry is the only open decision; a recorded profession is not set aside, and its open name is not counted either (AC-3)', () => {
+    const empty = see(person(null))
+    expect(stepAt(empty, STEP).status).toBe('locked')
+    expect(openKeys(empty)).toEqual(['ancestry'])
+
+    const recorded = see(person(null, { [P1]: entry('3'), [`${P1}=3/profession`]: entry('7') }))
+    expect(openKeys(recorded)).toEqual(['ancestry'])
+    expect(slotAt(recorded, `${P1}=3/profession`)).toMatchObject({ decided: true, value: '7' })
+    expect(recorded.setAside).toEqual([])
+  })
+
+  it('FR-DEC-006, FR-DEC-011: type 3 decides the root and opens the Criminal Professions as its child, with the linked table also in the entry of the root (AC-4)', () => {
+    const CHILD = `${P1}=3/profession`
+    const view = see(person('dwarf', { [P1]: entry('3') }))
+    expect(slotAt(view, P1)).toMatchObject({ decided: true, value: '3', result: { mode: 'chosen', entry: '3' } })
+    const child = slotAt(view, CHILD)
+    expect(child).toMatchObject({
+      kind: 'table',
+      stepId: STEP,
+      source: TYPES,
+      label: 'Profession 1',
+      grant: 'profession',
+      decided: false,
+      table: { ...CRIMINAL, names: true, field: 'professions', modes: ['roll', 'choose'], dice: { count: 1, sides: 20 } },
+    })
+    expect(child?.kind === 'table' && child.table.trade).toBeUndefined()
+    expect(stepAt(view, STEP)).toMatchObject({ status: 'open', decided: 1, open: 2, total: 3 })
+    expect(view.openDecisions.filter((decision) => decision.stepId === STEP)).toEqual([
+      { key: CHILD, kind: 'table', stepId: STEP, source: TYPES, label: 'Profession 1', table: CRIMINAL },
+      { key: P2, kind: 'table', stepId: STEP, source: null, label: 'Profession 2', table: TYPES },
+    ])
+    // As seis tabelas ligadas vêm inteiras na raiz, com as chaves sob a vaga de cada uma, antes de o tipo ser decidido.
+    const root = slotAt(see(person('dwarf')), P1)
+    const links = root?.kind === 'table' ? root.table.entries.map(({ key, grants }) => [key, grants.find((grant) => grant.kind === 'table')] as const) : []
+    expect(links.map(([key, link]) => link?.kind === 'table' && [key, link.slot, link.table.name, link.table.entries.length])).toEqual([
+      ['1', `${P1}=1/profession`, 'Academic Professions', 20],
+      ['2', `${P1}=2/profession`, 'Common Professions', 20],
+      ['3', CHILD, 'Criminal Professions', 20],
+      ['4', `${P1}=4/profession`, 'Martial Professions', 14],
+      ['5', `${P1}=5/profession`, 'Religious Professions', 11],
+      ['6', `${P1}=6/profession`, 'Wilderness Professions', 17],
+    ])
+    const religious = links[4][1]
+    const devout = religious?.kind === 'table' ? religious.table.entries[0] : undefined
+    expect(devout?.grants).toEqual([{ id: 'language', kind: 'language', slot: `${P1}=5/profession=1-2/language`, abilities: ['read', 'write'] }])
+  })
+
+  it('FR-DEC-009, FR-DEC-011, FR-STEP-016: entry 7 opens the required name; named, the profession is gained with its origin; without a name it is not, and the slot counts as open (AC-4)', () => {
+    const CHILD = `${P1}=3/profession`
+    const NAME = `${CHILD}=7/name`
+    const decided = { [P1]: entry('3'), [CHILD]: entry('7') }
+    const open = see(person('dwarf', decided))
+    const from = { table: CRIMINAL, entry: '7' }
+    expect(slotAt(open, NAME)).toEqual({
+      key: NAME,
+      stepId: STEP,
+      source: CRIMINAL,
+      label: 'Profession 1',
+      decided: false,
+      kind: 'name',
+      of: 'profession',
+      grant: 'name',
+      entity: CRIMINAL,
+      from,
+    })
+    expect(stepAt(open, STEP)).toMatchObject({ status: 'open', decided: 2, open: 2, total: 4 })
+    expect(open.openDecisions.filter((decision) => decision.kind === 'name')).toEqual([
+      { key: NAME, kind: 'name', stepId: STEP, source: CRIMINAL, label: 'Profession 1', of: 'profession', entity: CRIMINAL, from },
+    ])
+    expect(open.summary.gained.professions).toEqual([])
+
+    const origin = { kind: 'table', key: CHILD, stepId: STEP, table: CRIMINAL, entry: '7' }
+    const view = see(person('dwarf', { ...decided, [NAME]: named('Bell-counter') }))
+    expect(slotAt(view, NAME)).toMatchObject({ decided: true, value: 'Bell-counter' })
+    expect(openKeys(view)).not.toContain(NAME)
+    expect(view.summary.gained.professions).toEqual([{ table: CRIMINAL, entry: '7', name: 'Bell-counter', origin }])
+    // A marca do mestre sai na vaga e na profissão (D2).
+    const approved = see(person('dwarf', { ...decided, [NAME]: { ...named('Fog-seller'), approved: true } }))
+    expect(slotAt(approved, NAME)).toMatchObject({ value: 'Fog-seller', approved: true })
+    expect(approved.summary.gained.professions).toEqual([{ table: CRIMINAL, entry: '7', name: 'Fog-seller', approved: true, origin }])
+  })
+
+  it('FR-STEP-016: two equal professions are two lines, in slot order, after the one of the Story (AC-4; §3.2)', () => {
+    const same = (root: string) => ({ [root]: entry('3'), [`${root}=3/profession`]: entry('7'), [`${root}=3/profession=7/name`]: named('Bell-counter') })
+    const view = see(dwarf('12', { ...same(P2), ...same(P1) }))
+    expect(view.summary.gained.professions.map(({ name, origin }) => [name, origin.key])).toEqual([
+      ['Artisan', BACKGROUND],
+      ['Bell-counter', `${P1}=3/profession`],
+      ['Bell-counter', `${P2}=3/profession`],
+    ])
+  })
+
+  it('FR-STEP-019, FR-DEC-010: Background 12, with the real pack alone, opens the optional name with Artisan printed; nothing counts as open, and a typed name takes its place (AC-5; D3)', () => {
+    const NAME = `${BACKGROUND}=12/profession`
+    const from = { table: DWARF_BACKGROUND, entry: '12' }
+    const origin = { kind: 'table', key: BACKGROUND, stepId: 'step:story', table: DWARF_BACKGROUND, entry: '12' }
+    const view = see(dwarf('12'), rules)
+    expect(slotAt(view, NAME)).toEqual({
+      key: NAME,
+      stepId: 'step:story',
+      source: DWARF_BACKGROUND,
+      decided: false,
+      kind: 'name',
+      of: 'profession',
+      grant: 'profession',
+      entity: COMMON,
+      from,
+      optional: true,
+      printed: 'Artisan',
+    })
+    expect(stepAt(view, 'step:story')).toMatchObject({ status: 'done', decided: 6, open: 0, total: 6 })
+    expect(view.openDecisions).toEqual([])
+    expect(view.summary.gained.professions).toEqual([{ table: COMMON, entry: '3', name: 'Artisan', origin }])
+
+    const renamed = see(dwarf('12', { [NAME]: named('Lamp-mender') }), rules)
+    expect(stepAt(renamed, 'step:story')).toMatchObject({ status: 'done', decided: 6, open: 0, total: 6 })
+    expect(renamed.summary.gained.professions).toEqual([{ table: COMMON, entry: '3', name: 'Lamp-mender', printed: 'Artisan', origin }])
+  })
+
+  it('FR-STEP-019, FR-DEC-010: Common Professions 3 opens the same optional name in the step of the professions (AC-5; D3)', () => {
+    const CHILD = `${P1}=2/profession`
+    const NAME = `${CHILD}=3/name`
+    const decided = { [P1]: entry('2'), [CHILD]: entry('3') }
+    const view = see(person('dwarf', decided))
+    expect(slotAt(view, NAME)).toMatchObject({ of: 'profession', optional: true, printed: 'Artisan', label: 'Profession 1', entity: COMMON, from: { table: COMMON, entry: '3' } })
+    expect(stepAt(view, STEP)).toMatchObject({ decided: 2, open: 1, total: 3 })
+    const origin = { kind: 'table', key: CHILD, stepId: STEP, table: COMMON, entry: '3' }
+    expect(view.summary.gained.professions).toEqual([{ table: COMMON, entry: '3', name: 'Artisan', origin }])
+    const renamed = see(person('dwarf', { ...decided, [NAME]: named('Lamp-mender') }))
+    expect(renamed.summary.gained.professions).toEqual([{ table: COMMON, entry: '3', name: 'Lamp-mender', printed: 'Artisan', origin }])
+  })
+
+  const LANGUAGE_SLOT = { kind: 'choose-entity', of: 'language', stepId: STEP, source: TYPES, label: 'Profession 1', grant: 'language' }
+
+  it('FR-STEP-017, FR-DEC-009: the trade to speak opens the language slot; Elvish is gained with speak only, from the trade; Secret Language opens its name (AC-6)', () => {
+    const SPEAK = `${P1}=speak/language`
+    const open = see(person('dwarf', { [P1]: traded('speak') }))
+    expect(slotAt(open, P1)).toMatchObject({ decided: true, result: { mode: 'traded', trade: 'speak' } })
+    expect(slotAt(open, P1)?.value).toBeUndefined()
+    const slot = slotAt(open, SPEAK)
+    expect(slot).toMatchObject({ ...LANGUAGE_SLOT, abilities: ['speak'], decided: false })
+    expect(slot?.kind === 'choose-entity' && [slot.from, slot.optional, slot.options.length]).toEqual([undefined, undefined, 8])
+    expect(open.openDecisions.find((decision) => decision.key === SPEAK)).toEqual({
+      key: SPEAK,
+      kind: 'choose-entity',
+      stepId: STEP,
+      source: TYPES,
+      label: 'Profession 1',
+      of: 'language',
+      abilities: ['speak'],
+    })
+    expect(open.slots.filter((candidate) => candidate.key.startsWith(`${P1}=`)).map((candidate) => candidate.key)).toEqual([SPEAK])
+
+    const origin = { kind: 'trade', key: P1, stepId: STEP, label: 'Profession 1', slot: SPEAK }
+    const elvish = see(person('dwarf', { [P1]: traded('speak'), [SPEAK]: picked('elvish') }))
+    expect(elvish.summary.gained.languages[2]).toEqual({ id: 'language:elvish', name: 'Elvish', abilities: ['speak'], origins: [{ abilities: ['speak'], origin }] })
+    expect(elvish.summary.gained.professions).toEqual([])
+
+    const NAME = `${SPEAK}=secret-language/name`
+    const secret = see(person('dwarf', { [P1]: traded('speak'), [SPEAK]: picked('secret-language') }))
+    expect(slotAt(secret, NAME)).toMatchObject({ kind: 'name', of: 'language', label: 'Profession 1', entity: { id: 'language:secret-language' }, decided: false })
+    expect(openKeys(secret)).toContain(NAME)
+    const spoken = see(person('dwarf', { [P1]: traded('speak'), [SPEAK]: picked('secret-language'), [NAME]: named("Thieves' Hand") }))
+    expect(spoken.summary.gained.languages[2]).toEqual({
+      id: 'language:secret-language',
+      name: "Thieves' Hand",
+      typed: true,
+      abilities: ['speak'],
+      origins: [{ abilities: ['speak'], origin }],
+    })
+  })
+
+  it('FR-STEP-017: the trade to read gives only read; neither trade gives writing, and an unknown trade is not valid (AC-6)', () => {
+    const READ = `${P1}=read/language`
+    const view = see(person('dwarf', { [P1]: traded('read'), [READ]: picked('common-tongue') }))
+    expect(slotAt(view, READ)).toMatchObject({ ...LANGUAGE_SLOT, abilities: ['read'], decided: true })
+    const common = view.summary.gained.languages.find((language) => language.id === 'language:common-tongue')
+    expect(common?.abilities).toEqual(['speak', 'read'])
+    expect(common?.origins[1]).toEqual({ abilities: ['read'], origin: { kind: 'trade', key: P1, stepId: STEP, label: 'Profession 1', slot: READ } })
+
+    const unknown = see(person('dwarf', { [P1]: traded('sing') }))
+    expect(slotAt(unknown, P1)).toMatchObject({ decided: false })
+    expect(unknown.setAside).toEqual([expect.objectContaining({ key: P1, reason: 'invalid' })])
+    // Só a vaga com `trade` aceita a troca: nem a tabela do tipo nem uma da Story.
+    const elsewhere = see(dwarf('2', { [P1]: entry('3'), [`${P1}=3/profession`]: traded('speak'), [BACKGROUND]: traded('speak') }))
+    expect([slotAt(elsewhere, `${P1}=3/profession`)?.decided, slotAt(elsewhere, BACKGROUND)?.decided]).toEqual([false, false])
   })
 })

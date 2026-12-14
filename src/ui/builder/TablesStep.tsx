@@ -314,8 +314,8 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
 
   const canEnter = table.modes.includes('enter')
   const written = result?.mode === 'written' ? result : undefined
-  const entry = result && result.mode !== 'written' ? table.entries.find((candidate) => candidate.key === result.entry) : undefined
-  const chosenEntry = result && result.mode !== 'written' ? result.entry : undefined
+  const entry = result && 'entry' in result ? table.entries.find((candidate) => candidate.key === result.entry) : undefined
+  const chosenEntry = result && 'entry' in result ? result.entry : undefined
   // "Reroll {dado}" sobre resultado rolado ou informado; "Roll {dado}" sobre escolhido ou escrito (ui-design da FEAT-011
   // e da FEAT-010, mode-switch-write).
   const decidedActions = result && mode === 'roll' && (
@@ -477,7 +477,7 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
           </>
         ) : mode === 'write' ? (
           writeBody
-        ) : result && result.mode !== 'chosen' && result.mode !== 'written' ? (
+        ) : result && result.mode !== 'chosen' && result.mode !== 'written' && result.mode !== 'traded' ? (
           <div className="roll-result">
             <ValueBox result={result} />
             {resultColumn}
@@ -749,7 +749,7 @@ function NameForm({ id, label, value, onChange, onUse, onCancel, focusOnOpen }: 
 }
 
 /** Caixa de valor (ui-design, Caixa de valor): o total já está no cálculo, então fica fora da árvore de acessibilidade. */
-function ValueBox({ result }: { result: Exclude<TableResult, { mode: 'chosen' | 'written' }> | DiceResult }) {
+function ValueBox({ result }: { result: Exclude<TableResult, { mode: 'chosen' | 'written' | 'traded' }> | DiceResult }) {
   return (
     <div className="roll-value" aria-hidden="true">
       <span className="typography-stat-lg roll-value__total">{result.total}</span>

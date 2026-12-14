@@ -17,7 +17,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
       `packs/sotdl.core.json`, sem os `slots` nem o `regime` da etapa. Reconferir faixas e páginas no PDF (p.23–25) ao escrever.
       Pronto quando: os testes do AC-1 passam, salvo a etapa; a expectativa 1 (l.161) do §7 mudada; `npm run packs:check` sem id removido; typecheck e lint verdes.
 
-- [ ] T3 — Motor: vagas, nomes e ganhos (design §3.2)
+- [x] T3 — Motor: vagas, nomes e ganhos (design §3.2)
       Raiz `table`, troca, `tableSlots` pela concessão `table` com a `TableView` ligada, vaga do nome de profissão (obrigatória e opcional), `label`, `abilities` na vaga de idioma, `gains` com a troca, a leitura e as profissões, `OpenDecision`, `openDecisions` sem etapa bloqueada. Os leitores da `ui` do §2 tratam os casos novos com o mínimo que compila e não muda a tela de hoje.
       Pronto quando: os testes do AC-3 ao AC-6 passam; a expectativa 2 do §7 mudada; typecheck e lint verdes.
 

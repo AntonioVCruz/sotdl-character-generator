@@ -9,6 +9,7 @@ import type {
   Formula,
   LanguageItem,
   GrantedSlot,
+  NamedLanguage,
   Regime,
   SheetField,
   SlotDef,
@@ -62,6 +63,8 @@ export interface EntityOption {
 interface SlotBase {
   key: string
   stepId: string
+  /** Na raiz `table` e em toda descendente dela, o nome da vaga: "Profession 1" (FEAT-032 §3.2). */
+  label?: string
   decided: boolean
   value?: string | number
   /** Na vaga decidida: o índice da ativa entre os candidatos (FEAT-011 §3.1); 0 é `decisions[key]`. */
@@ -96,17 +99,31 @@ export interface EntryView {
   entity?: NamedRef
   /** Nome curto referenciado por outra regra (D36; FEAT-012 §3.1). */
   name?: string
+  /** A entrada pede uma especialidade: pode se repetir (FEAT-032 D4). */
+  repeatable?: true
   effects: EffectView[]
   /** Concessões da entrada (FEAT-012 §3.2); `[]` na entrada sem concessão. */
   grants: EntryGrantView[]
 }
 
-/** Concessão de uma entrada: `language` abre a vaga `slot` (D5); `profession` dá a entrada nomeada `entry` de `table` (D10). */
+/**
+ * Concessão de uma entrada: `language` abre a vaga `slot` (D5), com o que ela dá em `abilities`; `profession` dá a entrada
+ * nomeada `entry` de `table` (D10); `table` abre a vaga `slot` da tabela ligada, que vem inteira, para escolher nela antes
+ * de decidir a entrada (FEAT-032 §3.2; FR-DEC-006).
+ */
 export type EntryGrantView =
-  | { id: string; kind: 'language'; slot: string }
+  | { id: string; kind: 'language'; slot: string; abilities: Ability[]; optional?: true }
   | { id: string; kind: 'profession'; table: NamedRef; entry: EntryKey; name: string }
+  | { id: string; kind: 'table'; slot: string; table: TableView }
 
-export type TableMode = 'roll' | 'choose' | 'enter' | 'write'
+/** Troca do resultado por um idioma (FEAT-032 §3.2; D12): `slot` é a vaga de idioma que ela abre. */
+export interface TradeView {
+  id: string
+  abilities: Ability[]
+  slot: string
+}
+
+export type TableMode = 'roll' | 'choose' | 'enter' | 'write' | 'trade'
 
 export interface TableView {
   id: string
@@ -119,28 +136,36 @@ export interface TableView {
   enterRange: [number, number]
   regime: TableRegime
   field?: SheetField
-  /** Roll e Choose sempre; Enter result também no regime `roll` (D6; FR-DEC-001, 004); Write no `roll-or-choose` (FEAT-010 D4). */
+  /** As entradas são nomes curtos a digitar (D36; FEAT-032 D11). */
+  names?: true
+  /**
+   * Roll e Choose sempre; Enter result também no regime `roll` (D6; FR-DEC-001, 004); Write no `roll-or-choose` (FEAT-010
+   * D4); Trade na vaga com `trade` (FEAT-032 D12).
+   */
   modes: TableMode[]
+  trade?: TradeView[]
   /** Na ordem do início da faixa, nunca na das chaves do objeto (§3.1). */
   entries: EntryView[]
 }
 
 /**
  * O que foi gravado (D3): faces ou soma, modificador, total e entrada nunca são recalculados pelo dado atual. A escrita
- * (FEAT-010 D1) tem só o texto do jogador, sem entrada.
+ * (FEAT-010 D1) tem só o texto do jogador, sem entrada; a troca (FEAT-032 D12), só o id dela.
  */
 export type TableResult =
   | { mode: 'rolled'; entry: EntryKey; faces: number[]; modifier: number; total: number; rolls: number }
   | { mode: 'entered'; entry: EntryKey; sum: number; modifier: number; total: number }
   | { mode: 'chosen'; entry: EntryKey }
   | { mode: 'written'; text: string }
+  | { mode: 'traded'; trade: string }
 
 export type DiceResult =
   | { mode: 'rolled'; faces: number[]; modifier: number; total: number }
   | { mode: 'entered'; sum: number; modifier: number; total: number }
 
 export type SlotView =
-  // A ancestralidade (vaga raiz) ou, filha de uma entrada, o idioma concedido (FEAT-012 D6), com `grant` e `from`.
+  // A ancestralidade (vaga raiz) ou, filha de uma entrada ou de uma troca, o idioma (FEAT-012 D6; FEAT-032 §3.2), com
+  // `grant`, o que ela dá em `abilities` e, na de uma entrada, `from`. `named` é o nome gravado na leitura de um `typed`.
   | (SlotBase & {
       kind: 'choose-entity'
       of: 'ancestry' | 'language'
@@ -148,14 +173,29 @@ export type SlotView =
       optional?: true
       grant?: string
       from?: ResultRef
+      abilities?: Ability[]
+      named?: string
     })
-  // FEAT-012 D7: o nome de um idioma `typed`, filha da vaga do idioma; `source` e `entity` são o idioma, `from` o da mãe.
-  | (SlotBase & { kind: 'name'; grant: 'name'; entity: NamedRef; from?: ResultRef; value?: string })
+  // O nome de um idioma `typed` (FEAT-012 D7), filha da vaga do idioma: `source` e `entity` são o idioma, `from` o da mãe.
+  // O nome de uma profissão (FEAT-032 D2, D3), filha da entrada que a dá: `entity` é a tabela do nome, `from` a tabela e a
+  // entrada que o deram; `printed` é o nome do pacote, e com ele a vaga é `optional`; `approved`, a marca do mestre.
+  | (SlotBase & {
+      kind: 'name'
+      of: 'language' | 'profession'
+      grant: string
+      entity: NamedRef
+      from?: ResultRef
+      value?: string
+      optional?: true
+      printed?: string
+      approved?: true
+    })
   | (SlotBase & { grant: string } & Exclude<GrantedSlot, { kind: 'table' }>)
   // Ajuste de scores (FEAT-008 §3.3): as opções são os atributos vigentes.
   | (Omit<SlotBase, 'value'> &
       Extract<SlotDef, { kind: 'attribute-shift' }> & { options: { id: string; name: string }[]; value?: AttributeShift })
-  // FEAT-009 §3.3: a tabela concedida e o efeito com dado da entrada vigente (D7). Com a ativa escrita, sem `value`.
+  // FEAT-009 §3.3: a tabela concedida e o efeito com dado da entrada vigente (D7). Com a ativa escrita ou trocada, sem
+  // `value`. Na vaga raiz (FEAT-032 §3.2), `source` é nulo e `grant` é o nome da vaga na etapa.
   | (SlotBase & { kind: 'table'; grant: string; table: TableView; value?: EntryKey; result?: TableResult })
   | (SlotBase & { kind: 'roll-effect'; dice: Dice; enterRange: [number, number]; target: NamedRef; result?: DiceResult })
 
@@ -166,13 +206,17 @@ export interface OpenDecision {
   kind: SlotKind
   stepId: string
   source: SlotSource | null
+  /** O nome da vaga raiz `table`, nela e nas descendentes: "Profession 1" (FEAT-032 §3.2). */
+  label?: string
   target?: string
   /** Na vaga `table`, para o rótulo ("Dwarf Age"). */
   table?: NamedRef
   /** Na vaga `roll-effect`, com `target`, para o rótulo ("Insanity 1d6"). */
   dice?: Dice
-  /** Em toda `choose-entity` (FEAT-012 D17). */
-  of?: 'ancestry' | 'language'
+  /** Em toda `choose-entity` (FEAT-012 D17) e em toda `name` (FEAT-032 §3.2). */
+  of?: 'ancestry' | 'language' | 'profession'
+  /** Na vaga de idioma: o que ela dá (FEAT-032 §3.2). */
+  abilities?: Ability[]
   /** Na vaga `name`: o que se nomeia. */
   entity?: NamedRef
   /** Na filha de uma entrada, e na neta: o resultado que a concedeu. */
@@ -186,11 +230,12 @@ export function toOpenDecision(slot: SlotView): OpenDecision {
     kind: slot.kind,
     stepId: slot.stepId,
     source: slot.source,
+    ...(slot.label !== undefined && { label: slot.label }),
     ...(slot.kind === 'choose-value' && { target: slot.target }),
     ...(slot.kind === 'table' && { table: { id: slot.table.id, name: slot.table.name } }),
     ...(slot.kind === 'roll-effect' && { target: slot.target.id, dice: slot.dice }),
-    ...(slot.kind === 'choose-entity' && { of: slot.of }),
-    ...(slot.kind === 'name' && { entity: slot.entity }),
+    ...(slot.kind === 'choose-entity' && { of: slot.of, ...(slot.abilities && { abilities: slot.abilities }) }),
+    ...(slot.kind === 'name' && { of: slot.of, entity: slot.entity }),
     ...((slot.kind === 'choose-entity' || slot.kind === 'name') && slot.from && { from: slot.from }),
   }
 }
@@ -251,8 +296,14 @@ export interface CharacteristicSummary {
   composition: Stage[]
 }
 
-/** De onde vem um idioma ganho (FEAT-012 §3.2): a ancestralidade, ou o resultado com a chave da vaga do idioma. */
-export type GainOrigin = { kind: 'ancestry'; id: string; name: string } | (ResultOrigin & { slot: string })
+/**
+ * De onde vem um idioma ganho (FEAT-012 §3.2): a ancestralidade; o resultado, com a chave da vaga do idioma em `slot`; ou
+ * a troca de um resultado (FEAT-032 §3.2), com a vaga trocada em `key` e o nome dela em `label`.
+ */
+export type GainOrigin =
+  | { kind: 'ancestry'; id: string; name: string }
+  | (ResultOrigin & { slot: string })
+  | { kind: 'trade'; key: string; stepId: string; label: string; slot: string }
 
 /**
  * Um idioma ganho (FR-STEP-020; D8, D14): `abilities` é a união das origens, na ordem fala, leitura, escrita. No `typed`,
@@ -266,11 +317,17 @@ export interface GainedLanguage {
   origins: { abilities: Ability[]; origin: GainOrigin }[]
 }
 
-/** Uma profissão ganha por concessão de entrada (FR-STEP-015; D10). */
+/**
+ * Uma profissão ganha (FEAT-032 §3.2; FR-STEP-015, 016): `table` e `entry` são os do nome, e `origin`, o resultado que a
+ * deu. `name` é o digitado ou, sem ele, o do pacote; com os dois, `printed` traz o do pacote. `approved` é a marca do
+ * mestre no nome digitado (D2).
+ */
 export interface GainedProfession {
   table: NamedRef
   entry: EntryKey
   name: string
+  printed?: string
+  approved?: true
   origin: ResultOrigin
 }
 
@@ -437,8 +494,10 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
   })
 
   const stepIndex = new Map(steps.map((step) => [step.id, step.index]))
+  // As vagas de uma etapa bloqueada não são pendência até ela se abrir (FR-FLOW-004; FEAT-032 §3.2).
+  const locked = new Set(steps.filter((step) => step.status === 'locked').map((step) => step.id))
   const openDecisions = required
-    .filter((slot) => !slot.decided)
+    .filter((slot) => !slot.decided && !locked.has(slot.stepId))
     .map(toOpenDecision)
     .sort((a, b) => stepIndex.get(a.stepId)! - stepIndex.get(b.stepId)!)
 
@@ -459,7 +518,8 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
 
 const isOptional = (slot: SlotView) => 'optional' in slot && slot.optional === true
 
-type LanguageSlot = Extract<SlotView, { kind: 'choose-entity' }> & { of: 'language' }
+/** Toda vaga de idioma diz o que dá em `abilities` (FEAT-032 §3.2). */
+type LanguageSlot = Extract<SlotView, { kind: 'choose-entity' }> & { of: 'language'; abilities: Ability[] }
 const isLanguageSlot = (slot: SlotView): slot is LanguageSlot => slot.kind === 'choose-entity' && slot.of === 'language'
 
 /**
@@ -481,12 +541,20 @@ function withOwned(slots: SlotView[], ancestry: AncestryItem | null): SlotView[]
 
 /** O que a avaliação dá ao resumo além da ancestralidade (FEAT-012 §3.2): idiomas e profissões de resultado. */
 interface Gains {
-  languages: { id: string; name: string; typed?: true; origin: GainOrigin }[]
+  languages: { id: string; name: string; typed?: true; abilities: Ability[]; origin: GainOrigin }[]
   professions: GainedProfession[]
 }
 
+type TableSlot = Extract<SlotView, { kind: 'table' }>
+type NameSlot = Extract<SlotView, { kind: 'name' }>
+
+/** A entrada vigente de uma vaga `table` decidida; a escrita e a troca não têm entrada (FEAT-010 D6; FEAT-032 D12). */
+function currentEntry({ result, table }: TableSlot): EntryView | undefined {
+  return result && 'entry' in result ? table.entries.find((candidate) => candidate.key === result.entry) : undefined
+}
+
 /** A origem de um resultado: a vaga `table` e a entrada vigente (FEAT-009 §3.3). */
-const resultOrigin = (slot: Extract<SlotView, { kind: 'table' }>, entry: EntryKey): ResultOrigin => ({
+const resultOrigin = (slot: TableSlot, entry: EntryKey): ResultOrigin => ({
   kind: 'table',
   key: slot.key,
   stepId: slot.stepId,
@@ -494,35 +562,55 @@ const resultOrigin = (slot: Extract<SlotView, { kind: 'table' }>, entry: EntryKe
   entry,
 })
 
+/** A origem do idioma de uma vaga: o resultado que a concedeu, ou a troca da vaga mãe (FEAT-032 §3.2). */
+function originOfLanguage(slot: LanguageSlot, parent: SlotView | undefined): GainOrigin | undefined {
+  if (parent?.kind !== 'table') return undefined
+  if (slot.from) return { ...resultOrigin(parent, slot.from.entry), slot: slot.key }
+  return { kind: 'trade', key: parent.key, stepId: parent.stepId, label: parent.label ?? parent.table.name, slot: slot.key }
+}
+
 /**
- * Idiomas e profissões concedidos pelas vagas vivas, na ordem das vagas (D8, D10): um idioma por vaga de idioma ativa
- * (o `typed` só com o nome decidido), e uma profissão por concessão `profession` da entrada vigente de uma vaga `table`
- * ativa e não escrita.
+ * Idiomas e profissões concedidos pelas vagas vivas, na ordem das vagas (D8, D10): um idioma por vaga de idioma ativa, com
+ * as `abilities` dela (o `typed` só com nome: o da vaga `name` ou, na leitura, o gravado); uma profissão por entrada
+ * vigente de uma tabela de nomes do campo `professions` e uma por concessão `profession`, só com nome, digitado ou do
+ * pacote (FEAT-032 §3.2).
  */
 function gains(slots: SlotView[]): Gains {
   const byKey = new Map(slots.map((slot) => [slot.key, slot]))
   const languages: Gains['languages'] = []
   const professions: GainedProfession[] = []
+  const nameAt = (key: string): NameSlot | undefined => {
+    const slot = byKey.get(key)
+    return slot?.kind === 'name' ? slot : undefined
+  }
+  const addProfession = (table: NamedRef, entry: EntryKey, key: string, origin: ResultOrigin) => {
+    const { value, printed, approved } = nameAt(key) ?? {}
+    const name = value ?? printed
+    // Sem nome nenhum, a vaga do nome é a pendência (FR-DEC-009).
+    if (name === undefined) return
+    const replaced = value !== undefined && printed !== undefined && { printed }
+    professions.push({ table, entry, name, ...replaced, ...(approved && { approved }), origin })
+  }
   for (const slot of slots) {
-    if (slot.kind === 'table' && slot.result && slot.result.mode !== 'written') {
-      const { entry: key } = slot.result
-      const entry = slot.table.entries.find((candidate) => candidate.key === key)
-      for (const grant of entry?.grants ?? []) {
-        if (grant.kind === 'profession') professions.push({ table: grant.table, entry: grant.entry, name: grant.name, origin: resultOrigin(slot, key) })
+    if (slot.kind === 'table') {
+      const entry = currentEntry(slot)
+      if (!entry) continue
+      const origin = resultOrigin(slot, entry.key)
+      const child = (grant: string) => childKey(slot.key, entry.key, grant)
+      if (slot.table.names && slot.table.field === 'professions') addProfession(origin.table, entry.key, child('name'), origin)
+      for (const grant of entry.grants) {
+        if (grant.kind === 'profession') addProfession(grant.table, grant.entry, child(grant.id), origin)
       }
       continue
     }
-    if (!isLanguageSlot(slot) || !slot.decided || !slot.from) continue
-    const option = slot.options.find((candidate) => candidate.id === slot.value)
-    const table = byKey.get(parentKey(slot.key) ?? '')
-    if (!option || table?.kind !== 'table') continue
-    const origin: GainOrigin = { ...resultOrigin(table, slot.from.entry), slot: slot.key }
-    if (!option.typed) {
-      languages.push({ id: option.id, name: option.name, origin })
-      continue
-    }
-    const named = byKey.get(childKey(slot.key, option.id, 'name'))
-    if (named?.kind === 'name' && named.decided && named.value) languages.push({ id: option.id, name: named.value, typed: true, origin })
+    if (!isLanguageSlot(slot) || !slot.decided) continue
+    const id = String(slot.value)
+    const option = slot.options.find((candidate) => candidate.id === id)
+    const origin = originOfLanguage(slot, byKey.get(parentKey(slot.key) ?? ''))
+    if (!origin) continue
+    const typed = slot.named ?? (option?.typed && nameAt(childKey(slot.key, id, 'name'))?.value)
+    if (typed) languages.push({ id, name: typed, typed: true, abilities: slot.abilities, origin })
+    else if (option && !option.typed) languages.push({ id, name: option.name, abilities: slot.abilities, origin })
   }
   return { languages, professions }
 }
@@ -577,10 +665,9 @@ function resultEffects(slots: SlotView[]): Map<string, ResultEffect[]> {
   const byTarget = new Map<string, ResultEffect[]>()
   const add = (id: string, effect: ResultEffect) => byTarget.set(id, [...(byTarget.get(id) ?? []), effect])
   for (const slot of slots) {
-    // A escrita não aplica efeito de entrada (FEAT-010 D6).
-    if (slot.kind !== 'table' || !slot.result || slot.result.mode === 'written') continue
-    const { entry: key } = slot.result
-    const entry = slot.table.entries.find((candidate) => candidate.key === key)
+    if (slot.kind !== 'table') continue
+    // A escrita não aplica efeito de entrada (FEAT-010 D6), nem a troca (FEAT-032 D12).
+    const entry = currentEntry(slot)
     if (!entry) continue
     const origin: ResultOrigin = {
       kind: 'table',
@@ -625,8 +712,9 @@ function applyResults(start: number, effects: readonly ResultEffect[]): { stages
 }
 
 /**
- * Raízes: as vagas de cada etapa. Uma escolha em `choose-entity` abre as concessões da entidade como filhas. Cada vaga
- * vale pela ativa, o primeiro candidato válido (ADR-004 §3); sem ativa, fica aberta.
+ * Raízes: as vagas de cada etapa. Uma escolha em `choose-entity` abre as concessões da entidade como filhas; a raiz `table`
+ * (FEAT-032 §3.2), para toda ancestralidade, abre as do resultado dela. Cada vaga vale pela ativa, o primeiro candidato
+ * válido (ADR-004 §3); sem ativa, fica aberta.
  */
 function slotTree(rules: Rules, character: CharacterDocument, checked: Checked): SlotView[] {
   const slots: SlotView[] = []
@@ -636,8 +724,13 @@ function slotTree(rules: Rules, character: CharacterDocument, checked: Checked):
         slots.push(shiftSlot(rules, key, step.id, def, character, checked))
         continue
       }
-      // A vaga raiz `table` é gerada a partir da FEAT-032 T3.
-      if (def.kind === 'table') continue
+      if (def.kind === 'table') {
+        const table = rules.items.get(def.table)
+        if (!table || !isKind(table, 'table')) continue
+        const base = { key, stepId: step.id, source: null, grant: key, label: def.name }
+        slots.push(...tableSlots(rules, base, tableView(rules, table, key, def.trade), character, checked))
+        continue
+      }
       const options = rules.ancestries.map((ancestry) => ({
         id: ancestry.id,
         name: ancestry.name,
@@ -691,7 +784,7 @@ function grantedSlots(rules: Rules, parent: string, entity: AncestryItem, charac
       const table = rules.items.get(def.table)
       if (!table || !isKind(table, 'table')) return []
       const source = { id: entity.id, name: entity.name }
-      return tableSlots(rules, { key, stepId: def.step, source, grant }, table as Resolved<TableItem>, character, checked)
+      return tableSlots(rules, { key, stepId: def.step, source, grant }, tableView(rules, table, key), character, checked)
     }
     // `attribute-increase` e `language-or-profession` não têm resolvedor até a FEAT-016 (D9).
     const active = activeOf(character, key, checked, (decision) => {
@@ -702,10 +795,21 @@ function grantedSlots(rules: Rules, parent: string, entity: AncestryItem, charac
   })
 }
 
+type TradeDef = Extract<SlotDef, { kind: 'table' }>['trade']
+
+const MODES: Record<TableRegime, TableMode[]> = {
+  choice: ['roll', 'choose'],
+  'roll-or-choose': ['roll', 'choose', 'write'],
+  roll: ['roll', 'choose', 'enter'],
+}
+
 const span = (dice: Dice, modifier = 0): [number, number] => [dice.count + modifier, dice.count * dice.sides + modifier]
 
-/** A tabela como a vaga a mostra (FEAT-009 §3.3), com as chaves das vagas `roll-effect` sob a vaga `key`. */
-function tableView(rules: Rules, table: Resolved<TableItem>, key: string): TableView {
+/**
+ * A tabela como a vaga a mostra (FEAT-009 §3.3), com as chaves das vagas filhas sob a vaga `key`. Uma concessão `table`
+ * traz a tabela ligada inteira, com as chaves sob a vaga dela (FEAT-032 §3.2); as ligações não têm ciclo (§3.1).
+ */
+function tableView(rules: Rules, table: Resolved<TableItem>, key: string, trade?: TradeDef): TableView {
   const nameOf = nameIn(rules)
   const named = (id: string) => ({ id, name: nameOf(id) })
   const entries = Object.entries(table.entries)
@@ -718,10 +822,12 @@ function tableView(rules: Rules, table: Resolved<TableItem>, key: string): Table
         return { id, target, op: 'add', dice: effect.add.dice, slot: childKey(key, entryKey, id) }
       })
       const grants = Object.entries(entry.grants ?? {}).flatMap(([id, grant]): EntryGrantView[] => {
-        if (grant.kind === 'language') return [{ id, kind: 'language', slot: childKey(key, entryKey, id) }]
-        // A ligação entre tabelas entra na visão a partir da FEAT-032 T3.
-        if (grant.kind === 'table') return []
+        const slot = childKey(key, entryKey, id)
+        if (grant.kind === 'language') {
+          return [{ id, kind: 'language', slot, abilities: grant.abilities ?? ['speak'], ...(grant.optional && { optional: true }) }]
+        }
         const target = rules.items.get(grant.table)
+        if (grant.kind === 'table') return target && isKind(target, 'table') ? [{ id, kind: 'table', slot, table: tableView(rules, target, slot) }] : []
         const pointed = target && isKind(target, 'table') ? target.entries[grant.entry] : undefined
         return [{ id, kind: 'profession', table: named(grant.table), entry: grant.entry, name: pointed?.name ?? grant.entry }]
       })
@@ -731,6 +837,7 @@ function tableView(rules: Rules, table: Resolved<TableItem>, key: string): Table
         provenance: { ...table.provenance, page: entry.page ?? table.page },
         ...(entry.entity !== undefined && { entity: named(entry.entity) }),
         ...(entry.name !== undefined && { name: entry.name }),
+        ...(entry.repeatable && { repeatable: true as const }),
         effects,
         grants,
       }
@@ -745,7 +852,9 @@ function tableView(rules: Rules, table: Resolved<TableItem>, key: string): Table
     enterRange: span(table.dice),
     regime: table.regime,
     ...(table.field !== undefined && { field: table.field }),
-    modes: table.regime === 'roll' ? ['roll', 'choose', 'enter'] : table.regime === 'roll-or-choose' ? ['roll', 'choose', 'write'] : ['roll', 'choose'],
+    ...(table.names && { names: true as const }),
+    modes: trade ? [...MODES[table.regime], 'trade'] : MODES[table.regime],
+    ...(trade && { trade: Object.entries(trade).map(([id, { abilities }]) => ({ id, abilities, slot: childKey(key, id, TRADE_GRANT) })) }),
     entries,
   }
 }
@@ -753,10 +862,16 @@ function tableView(rules: Rules, table: Resolved<TableItem>, key: string): Table
 /**
  * Validade na leitura (D3): a decisão vale se (a) `book` é o livro da versão vigente da tabela e (b) a entrada gravada
  * existe nela. Senão é ignorada, mas continua no documento (suspensa, D40), e volta a valer com (a) e (b). A escrita,
- * que não tem entrada, vale só por (a) (FEAT-010 D2; ADR-004 §1).
+ * que não tem entrada, vale só por (a) (FEAT-010 D2; ADR-004 §1). A troca vale se o id existe em `trade` da vaga, sem
+ * livro: a regra é da etapa, não da tabela (FEAT-032 §3.2).
  */
 function tableResult(decision: Decision | undefined, table: TableView): TableResult | undefined {
-  if (!decision || decision.book !== table.provenance.book) return undefined
+  if (!decision) return undefined
+  const value = chosenValue(decision)
+  if (typeof value === 'object') {
+    return 'trade' in value && table.trade?.some((option) => option.id === value.trade) ? { mode: 'traded', trade: value.trade } : undefined
+  }
+  if (decision.book !== table.provenance.book) return undefined
   if (decision.mode === 'written') return { mode: 'written', text: decision.text }
   const entry = decision.mode === 'chosen' ? decision.value : decision.entry
   if (typeof entry !== 'string' || !table.entries.some((candidate) => candidate.key === entry)) return undefined
@@ -777,33 +892,47 @@ function diceResult(decision: Decision | undefined): DiceResult | undefined {
   return undefined
 }
 
-/** A vaga `table` e, com uma ativa, uma vaga `roll-effect` por efeito com dado da entrada vigente. */
+/** O nome da concessão na chave da vaga de idioma de uma troca: `profession-1=speak/language` (FEAT-032 §3.2). */
+const TRADE_GRANT = 'language'
+
+/**
+ * A vaga `table` e, com uma ativa, as filhas dela, na mesma etapa e com a tabela por `source`. As da entrada vigente: uma
+ * `roll-effect` por efeito com dado; numa tabela de nomes, a do nome da profissão; e uma por concessão, na ordem delas
+ * (FEAT-012 D5; FEAT-032 §3.2): a de idioma, a do nome da profissão dada, ou a da tabela ligada, com as filhas dela. A
+ * troca abre só a de idioma. A escrita não abre nenhuma (FEAT-010 D6).
+ */
 function tableSlots(
   rules: Rules,
-  base: { key: string; stepId: string; source: SlotSource; grant: string },
-  table: Resolved<TableItem>,
+  base: { key: string; stepId: string; source: SlotSource | null; grant: string; label?: string },
+  view: TableView,
   character: CharacterDocument,
   checked: Checked,
 ): SlotView[] {
-  const view = tableView(rules, table, base.key)
   const active = activeOf(character, base.key, checked, (decision) => tableResult(decision, view))
   const result = active?.value
-  const slot: SlotView = {
+  const slot: TableSlot = {
     ...base,
     kind: 'table',
     table: view,
-    ...decidedBy(active, (picked) => ({ ...(picked.mode !== 'written' && { value: picked.entry }), result: picked })),
+    ...decidedBy(active, (picked) => ({ ...('entry' in picked && { value: picked.entry }), result: picked })),
   }
-  // A escrita não abre vaga `roll-effect` (FEAT-010 D6).
-  const entry = result && result.mode !== 'written' ? view.entries.find((candidate) => candidate.key === result.entry) : undefined
-  const effects = (entry?.effects ?? []).flatMap((effect): SlotView[] => {
+  const source = { id: view.id, name: view.name }
+  const child = { stepId: base.stepId, source, ...(base.label !== undefined && { label: base.label }) }
+  if (result?.mode === 'traded') {
+    const trade = view.trade?.find((option) => option.id === result.trade)
+    if (!trade) return [slot]
+    return [slot, ...languageSlots(rules, { key: trade.slot, ...child, grant: TRADE_GRANT, abilities: trade.abilities }, character, checked)]
+  }
+  const entry = currentEntry(slot)
+  if (!entry) return [slot]
+  const from: ResultRef = { table: source, entry: entry.key }
+  const effects = entry.effects.flatMap((effect): SlotView[] => {
     if (!('dice' in effect)) return []
     const decided = activeOf(character, effect.slot, checked, diceResult)
     return [
       {
         key: effect.slot,
-        stepId: base.stepId,
-        source: { id: table.id, name: table.name },
+        ...child,
         kind: 'roll-effect',
         dice: effect.dice,
         enterRange: span(effect.dice),
@@ -812,48 +941,84 @@ function tableSlots(
       },
     ]
   })
-  // FEAT-012 D5: uma vaga de idioma por concessão `language` da entrada vigente, na mesma etapa, com a tabela por `source`.
-  const from = entry && { table: { id: table.id, name: table.name }, entry: entry.key }
-  const languages = (entry?.grants ?? []).flatMap((grant): SlotView[] =>
-    grant.kind === 'language' && from
-      ? languageSlots(rules, { key: grant.slot, stepId: base.stepId, source: { id: table.id, name: table.name }, grant: grant.id, from }, character, checked)
-      : [],
-  )
-  return [slot, ...effects, ...languages]
+  // O nome de uma profissão (D2, D3): obrigatório sem nome no pacote; com ele, opcional, e sem decisão vale o do pacote.
+  const professionName = (grant: string, entity: NamedRef, printed: string | undefined): NameSlot => {
+    const key = childKey(base.key, entry.key, grant)
+    const named = activeOf(character, key, checked, writtenName)
+    const optional = printed !== undefined && { optional: true as const, printed }
+    return { key, ...child, kind: 'name', of: 'profession', grant, entity, from, ...optional, ...decidedBy(named, (picked) => picked) }
+  }
+  const own = view.names ? [professionName('name', source, entry.name)] : []
+  const granted = entry.grants.flatMap((grant): SlotView[] => {
+    switch (grant.kind) {
+      case 'language': {
+        const given = { abilities: grant.abilities, ...(grant.optional && { optional: grant.optional }) }
+        return languageSlots(rules, { key: grant.slot, ...child, grant: grant.id, from, ...given }, character, checked)
+      }
+      case 'profession':
+        return [professionName(grant.id, grant.table, grant.name)]
+      case 'table':
+        return tableSlots(rules, { key: grant.slot, ...child, grant: grant.id }, grant.table, character, checked)
+    }
+  })
+  return [slot, ...effects, ...own, ...granted]
 }
 
+/** O nome digitado de uma vaga `name`, com a marca do mestre (FEAT-012 D7; FEAT-032 D2). */
+const writtenName = (decision: Decision): { value: string; approved?: true } | undefined =>
+  decision.mode === 'written' ? { value: decision.text, ...(decision.approved && { approved: true }) } : undefined
+
+const isNamedLanguage = (value: DecisionValue | undefined): value is NamedLanguage => typeof value === 'object' && 'language' in value
+
 /**
- * A vaga de idioma (FEAT-012 D6): `choose-entity` com os itens `language:` vigentes, na ordem do pacote, válida pela
- * opção viva. Com um idioma `typed` ativo, a filha `name` (D7), válida com a decisão `written`.
+ * A vaga de idioma (FEAT-012 D6; FEAT-032 §3.2): `choose-entity` com os itens `language:` vigentes, na ordem do pacote, e
+ * o que ela dá em `abilities`. A decisão vale se o item existe nas regras; falar o idioma não entra na validade (D5).
+ * - Com `speak`, todos os idiomas; com um `typed` ativo, a filha `name` (D7), válida com a decisão `written`.
+ * - Sem `speak`, a leitura: os idiomas com nome. Um `typed` se lê pelo nome com que foi falado (`NamedLanguage`), e a vaga
+ *   não abre a filha `name`.
  */
 function languageSlots(
   rules: Rules,
-  base: { key: string; stepId: string; source: SlotSource; grant: string; from: ResultRef },
+  base: { key: string; stepId: string; source: SlotSource; label?: string; grant: string; from?: ResultRef; abilities: Ability[]; optional?: true },
   character: CharacterDocument,
   checked: Checked,
 ): SlotView[] {
   const items = [...rules.items.values()].filter((item): item is Resolved<LanguageItem> => isKind(item, 'language'))
-  const options: EntityOption[] = items.map((item) => ({
+  const speaks = base.abilities.includes('speak')
+  const offered = speaks ? items : items.filter((item) => !item.typed)
+  const options: EntityOption[] = offered.map((item) => ({
     id: item.id,
     name: item.name,
     provenance: item.provenance,
     mechanics: [],
     ...(item.typed && { typed: true as const }),
   }))
-  const active = activeOf(character, base.key, checked, (decision) => {
+  const active = activeOf(character, base.key, checked, (decision): { value: string; named?: string } | undefined => {
     const value = chosenValue(decision)
-    return typeof value === 'string' && options.some((option) => option.id === value) ? value : undefined
+    if (typeof value === 'string') return options.some((option) => option.id === value) ? { value } : undefined
+    if (speaks || !isNamedLanguage(value)) return undefined
+    return items.some((item) => item.typed && item.id === value.language) ? { value: value.language, named: value.name } : undefined
   })
-  const slot: SlotView = { ...base, kind: 'choose-entity', of: 'language', options, ...decidedBy(active, asValue) }
-  const language = active && options.find((option) => option.id === active.value)
+  const slot: SlotView = { ...base, kind: 'choose-entity', of: 'language', options, ...decidedBy(active, (picked) => picked) }
+  const language = active && options.find((option) => option.id === active.value.value)
   if (!language?.typed) return [slot]
   const key = childKey(base.key, language.id, 'name')
-  const named = activeOf(character, key, checked, (decision) => (decision.mode === 'written' ? decision.text : undefined))
+  const named = activeOf(character, key, checked, writtenName)
   const entity = { id: language.id, name: language.name }
-  return [
-    slot,
-    { key, stepId: base.stepId, source: entity, kind: 'name', grant: 'name', entity, from: base.from, ...decidedBy(named, asValue) },
-  ]
+  const { stepId, label, from } = base
+  const name: SlotView = {
+    key,
+    stepId,
+    source: entity,
+    ...(label !== undefined && { label }),
+    kind: 'name',
+    of: 'language',
+    grant: 'name',
+    entity,
+    ...(from && { from }),
+    ...decidedBy(named, ({ value }) => ({ value })),
+  }
+  return [slot, name]
 }
 
 /**
@@ -981,10 +1146,10 @@ function summarize(
     }
   })
 
-  // Os da ancestralidade, depois os de resultado, com `speak` (FR-STEP-020; D8).
+  // Os da ancestralidade, depois os de resultado e de troca, cada um com o que a vaga dá (FR-STEP-020; D8; FEAT-032 §3.2).
   const languages = joinLanguages([
     ...Object.entries(ancestry?.languages ?? {}).map(([id, abilities]) => ({ id, name: nameOf(id), abilities, origin: origin! })),
-    ...granted.languages.map((language) => ({ ...language, abilities: ['speak'] as Ability[] })),
+    ...granted.languages,
   ])
   const talents = (ancestry?.talents ?? []).map((id) => ({ id, name: nameOf(id), page: rules.items.get(id)?.provenance.page ?? 0 }))
   return { attributes, characteristics, gained: { languages, professions: granted.professions, talents } }

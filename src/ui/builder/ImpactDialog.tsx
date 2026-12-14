@@ -240,6 +240,8 @@ function ColumnValue({ slot, view, nameOf }: { slot: SlotView | undefined; view:
           </>
         )
       }
+      // A troca (FEAT-032) ganha a coluna dela na T8; nenhuma vaga do conteúdo a tem até a T9.
+      if (result.mode === 'traded') return null
       const entry = slot.table.entries.find((candidate) => candidate.key === result.entry)
       const chips = entry ? [...entry.effects.map((effect) => effectText(effect)), ...entry.grants.map((grant) => grantText(grant, view.slots))] : []
       return (
