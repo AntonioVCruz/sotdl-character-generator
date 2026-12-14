@@ -1,8 +1,7 @@
 # UI Design: FEAT-032 — Vagas de profissão
 
 > Feature de: `docs/implementation-plan.md` · Par com: `technical-design.md`
-> Telas: SCR-WEB-010, SCR-WEB-009 (o ofício da Artisan), SCR-WEB-007 e a moldura · Modo: por feature · Status: Draft · Data: 2026-12-13
-> Pendente: escalação E13 (a caixa de 18px do `checkbox` sem token, para a ux-foundations), em [Escalações e pendências](#escalações-e-pendências)
+> Telas: SCR-WEB-010, SCR-WEB-009 (o ofício da Artisan), SCR-WEB-007 e a moldura · Modo: por feature, re-verificado depois da emenda E13 do `design.md` (`8d3c319`) · Status: Verified · Data: 2026-12-13
 
 Autoridade: `docs/design.md` e `docs/tokens.json`. Todo valor visual abaixo é token (`--…`) ou classe `.typography-*`; breakpoints pelos `@custom-media` da FEAT-007. Ícones Lucide, decorativos com `aria-hidden`. Texto da interface em inglês, sem texto dos livros (P22): nomes de profissão inventados ("Bell-counter", "Fog-seller", "Lamp-mender"); só Artisan vem do pacote. Este documento acrescenta e troca estados das telas da FEAT-007 à FEAT-012, sem editá-las. Fora desta feature: o `language-or-profession` do Human (FEAT-016), o Clockwork (FEAT-017), a profissão da família (FEAT-005), as profissões no resumo e na ficha (FEAT-018) e as concessões do mestre (FEAT-019).
 
@@ -20,7 +19,7 @@ Autoridade: `docs/design.md` e `docs/tokens.json`. Todo valor visual abaixo é t
   6. as pendências da etapa que nenhum cartão mostra (a `language-or-profession` do Human), pela lista do `FallbackStep`, até a FEAT-016;
   7. Back e Next.
 - **Dados** (technical-design §3.2 a §3.4): vagas `table` com `source` nulo e as descendentes delas (`{chave da raiz}=…`); `table.entries[].grants` `table` com a `TableView` ligada; `table.trade`; vagas `name` e `choose-entity`; `gained.professions` e `gained.languages`; `rollAllKeys`; `decisions[key].logged` para a marca do clique. Comandos: `roll`, `choose`, `decide`, `write`, `clear`, `rollAll`.
-- **Conformidade:** `step-header`, `pill-counter`, `roll-card`, `segmented-control` (com a quebra, E5), `range-grid` de faixas e de entidade, `subdecision`, `text-input`, `checkbox`, `effect-chip`, `source-badge`, `sheet-field`, `button-primary` e `button-secondary`, como o `design.md` §4 os define. Sem componente nem variante nova. O `checkbox` é usado pela primeira vez, e a medida da caixa não tem token: escalação **E13**.
+- **Conformidade:** `step-header`, `pill-counter`, `roll-card`, `segmented-control` (com a quebra, E5), `range-grid` de faixas e de entidade, `subdecision`, `text-input`, `checkbox`, `effect-chip`, `source-badge`, `sheet-field`, `button-primary` e `button-secondary`, como o `design.md` §4 os define. Sem componente nem variante nova. O `checkbox` é usado pela primeira vez, com a caixa em `--size-checkbox` (**E13**, aplicada).
 - **Decisões de leiaute:**
   - **As vagas antes das listas.** Motivo: é o que se decide aqui; as listas são o saldo, com o que veio também da ancestralidade e da Story. Alternativa rejeitada: as listas primeiro, que empurraria a decisão para fora da primeira tela no celular.
   - **Um cartão por vaga, com as duas tabelas dentro.** Motivo: a encadeada é uma decisão para o jogador ("Roll d6 + d20"; D10). Alternativa rejeitada: um `roll-card` para a Profession Types e outro para a tabela do tipo, que dobraria os cartões e separaria o nome da vaga.
@@ -289,7 +288,7 @@ A linha do [roll-all](../FEAT-010-write-and-roll-all/ui-design.md#roll-all) da F
 
 - **Estratégia e fonte:** code-native. Só o ofício da Artisan, concedido pela Background 12 (D3).
 - **Dados:** a vaga `name` (`of: 'profession'`, `optional`, `printed`) cuja `parentKey` é a vaga `table` do cartão; `session.write` com `approved`; `session.clear`.
-- **Conformidade:** os componentes do [printed-name](#printed-name), com a mesma escalação **E13** no `checkbox`.
+- **Conformidade:** os componentes do [printed-name](#printed-name), com a caixa do `checkbox` em `--size-checkbox` (**E13**, aplicada).
 
 ### artisan-name
 
@@ -567,16 +566,20 @@ Atenção: o nome decidido aparece duas vezes na página, no cartão e na lista.
 
 ## Escalações e pendências
 
-Uma escalação para a ux-foundations, aberta. Nenhuma para o detailed-design: os dados do desenho vêm todos do §3 do technical-design. Nenhuma pergunta aberta.
+Uma escalação para a ux-foundations, aplicada e re-verificada. Nenhuma para o detailed-design: os dados do desenho vêm todos do §3 do technical-design. Nenhuma pergunta aberta.
 
-- **E13. `checkbox`: a caixa de 18px não tem token** (`design.md` §2 e §4; `tokens.json`).
-  - **O que falta:** o §4 pede "caixa 18px", e nenhum `--size-*` tem esse valor. É a primeira tela com `checkbox`, e o §9 proíbe número solto no código.
+- **E13. `checkbox`: a caixa de 18px não tinha token** (`design.md` §2 e §4; `tokens.json`).
+  - **O que faltava:** o §4 pedia "caixa 18px", e nenhum `--size-*` tinha esse valor. É a primeira tela com `checkbox`, e o §9 proíbe número solto no código.
   - **Telas:** SCR-WEB-010 e SCR-WEB-009 (o formulário do nome de profissão); adiante, o "This result has a rules effect" da FEAT-019.
   - **Alternativas:**
-    - **A (recomendada): token novo `size.checkbox` = 18px** (`--size-checkbox`). Prós: mantém a medida do §4 e do wireframe; o ícone `check` de 16px cabe com a borda de 1px. Contra: um token a mais. Precedente: o `size.roll-value` (E8).
+    - **A (escolhida pelo usuário em 2026-12-13): token novo `size.checkbox` = 18px** (`--size-checkbox`). Prós: mantém a medida do §4 e do wireframe; o ícone `check` de 16px cabe com a borda de 1px. Contra: um token a mais. Precedente: o `size.roll-value` (E8).
     - **B: a caixa passa a `--size-icon-md`, 20px.** Prós: sem token novo. Contras: muda o §4, e o token é de ícone, não de controle.
     - **C: a caixa passa a `--size-icon-sm`, 16px.** Prós: sem token novo. Contras: muda o §4; sobram 14px por dentro, e o ícone de 16px não cabe.
-  - **Situação:** pendente. A T7 espera a emenda; a T1 à T6 não dependem dela. O desenho não muda com a alternativa: só o valor da caixa. O Status e as entradas das duas telas no manifesto ficam pendentes até a emenda e a re-verificação (C11).
+  - **Situação:** aplicada: `size.checkbox` no `tokens.json` (`40eb39d`) e `--size-checkbox` no `design.md` §2 e §4 (`8d3c319`). A T7 já pode usar a variável.
+  - **Re-verificação de 2026-12-13** (`8d3c319`), sem mudança no desenho:
+    - **SCR-WEB-010:** os estados com o formulário do nome e a marca (profession-name-open, profession-name-refused, profession-name-again, profession-name-undone, printed-name) conformam, com a caixa em `--size-checkbox`. O profession-named e o step-lists dizem a marca em texto, sem `checkbox`; os outros estados não o usam.
+    - **SCR-WEB-009:** o artisan-name conforma, pelo mesmo formulário do printed-name. Os estados das outras features não usam o `checkbox`.
+    - **SCR-WEB-007 e moldura:** não usam o `checkbox`.
 
 Para as tarefas, além do §3.4 do technical-design:
 
