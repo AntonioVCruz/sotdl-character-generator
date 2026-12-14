@@ -155,7 +155,7 @@ export function createSaveCounter(): SaveTracker & PendingSaves {
 
 /** Limite do texto de uma decisão escrita, pelo `length` da string (FEAT-010 D3), o mesmo do schema. */
 const WRITTEN_MAX = 2000
-/** Limite do nome de um idioma `typed`, pelo `length` da string aparada (FEAT-012 D7), o mesmo do campo da tela. */
+/** Limite do nome de um idioma `typed` ou de uma profissão, pelo `length` da string aparada (FEAT-012 D7), o do campo da tela. */
 const NAME_MAX = 100
 
 const NO_LAST_STEP: LastStepStore = { get: () => undefined, set: () => undefined, forget: () => undefined }
@@ -238,11 +238,39 @@ export function createRulesLoader(packs: PackSource = {}): LoadRules {
   }
 }
 
-/** O valor cabe na vaga: uma opção viva, ou, no ajuste, dois atributos vigentes e diferentes; na tabela, uma entrada dela. */
+type EntitySlot = Extract<SlotView, { kind: 'choose-entity' }>
+
+/**
+ * A opção de um valor: a entidade pelo id ou, na leitura de um idioma de nome digitado, a do idioma e do nome
+ * (FEAT-032 §3.3). A esmaecida também é opção (P7): quem a desabilita é a tela.
+ */
+function optionOf(slot: EntitySlot, value: DecisionValue) {
+  if (typeof value === 'string') return slot.options.find((option) => option.id === value && !option.named)
+  if (typeof value !== 'object' || !('language' in value)) return undefined
+  return slot.options.find(({ named }) => named && named.language === value.language && named.name === value.name)
+}
+
+/** A troca gravada numa decisão de uma vaga `table`, se é uma (FEAT-032 D12). */
+const tradeOf = (value: DecisionValue) => (typeof value === 'object' && 'trade' in value ? value.trade : undefined)
+
+/** O valor é o da ativa (D13 da FEAT-009), também na troca e na leitura de um idioma digitado (FEAT-032 §3.3). */
+function isCurrent(slot: SlotView, value: DecisionValue): boolean {
+  if (!slot.decided) return false
+  if (slot.kind === 'table' && slot.result?.mode === 'traded') return tradeOf(value) === slot.result.trade
+  if (slot.kind === 'choose-entity' && slot.named !== undefined) {
+    return typeof value === 'object' && 'language' in value && value.language === slot.value && value.name === slot.named
+  }
+  return slot.value === value
+}
+
+/**
+ * O valor cabe na vaga: uma opção viva, ou, no ajuste, dois atributos vigentes e diferentes; na tabela, uma entrada dela
+ * ou uma troca da vaga.
+ */
 function isValid(slot: SlotView, value: DecisionValue): boolean {
   switch (slot.kind) {
     case 'choose-entity':
-      return slot.options.some((option) => option.id === value)
+      return optionOf(slot, value) !== undefined
     case 'choose-value':
       return typeof value === 'number' && slot.options.includes(value)
     case 'attribute-shift': {
@@ -253,12 +281,15 @@ function isValid(slot: SlotView, value: DecisionValue): boolean {
     case 'attribute-increase':
     case 'language-or-profession':
       return false
-    case 'table':
+    case 'table': {
+      const trade = tradeOf(value)
+      if (trade !== undefined) return slot.table.trade?.some((option) => option.id === trade) ?? false
       return typeof value === 'string' && slot.table.entries.some((entry) => entry.key === value)
+    }
     // O efeito com dado só tem Roll e Enter result (FR-STEP-014).
     case 'roll-effect':
       return false
-    // O nome de um idioma `typed` se dá pelo `write` (FEAT-012 D7).
+    // O nome de um idioma `typed` ou de uma profissão se dá pelo `write` (FEAT-012 D7; FEAT-032 D2).
     case 'name':
       return false
   }
@@ -281,8 +312,8 @@ const sourceOf = ({ book, abbr, page }: Provenance) => ({ book, abbr, ...(page !
 
 /**
  * Entrada de log de uma decisão (FEAT-009 §3.3), com os nomes congelados, montada da vista e das regras de antes do
- * comando e da decisão gravada. A fonte é a da entrada (tabela), a da entidade escolhida, ou a do item que declara a
- * vaga (a etapa, ou quem a concedeu).
+ * comando e da decisão gravada. A fonte é a da entrada (tabela), a da entidade escolhida ou nomeada, ou a do item que
+ * declara a vaga (a etapa, ou quem a concedeu).
  */
 function logDraft(rules: Rules, slot: SlotView, decision: Decision): LogDraft {
   const step = named(rules, slot.stepId)
@@ -299,6 +330,9 @@ function logDraft(rules: Rules, slot: SlotView, decision: Decision): LogDraft {
       const subject = { id: slot.table.id, name: slot.table.name }
       // A escrita (FEAT-010 §3.2; FR-LOG-003): sem entrada, a fonte é a da tabela, e o resultado é o texto, sem rolagem.
       if (decision.mode === 'written') return { ...base, subject, source: sourceOf(slot.table.provenance), result: { text: decision.text } }
+      // A troca (FEAT-032 §3.3): a regra é da etapa, então a fonte é a dela.
+      const trade = decision.mode === 'chosen' ? tradeOf(decision.value) : undefined
+      if (trade !== undefined) return { ...base, subject, source: sourceOf(declaring!), result: { trade } }
       const key = decision.mode === 'chosen' ? (decision.value as string) : (decision as DiceDecision).entry!
       const entry = slot.table.entries.find((candidate) => candidate.key === key)!
       return {
@@ -309,9 +343,13 @@ function logDraft(rules: Rules, slot: SlotView, decision: Decision): LogDraft {
         ...roll(slot.table.dice),
       }
     }
-    // O nome de um idioma `typed` (FEAT-012 §3.3): o idioma, a procedência dele e o texto, sem rolagem.
-    case 'name':
-      return { ...base, subject: slot.entity, source: sourceOf(declaring!), result: { text: (decision as Extract<Decision, { mode: 'written' }>).text } }
+    // O nome digitado (FEAT-012 §3.3; FEAT-032 §3.3), sem rolagem: o idioma, ou a tabela do nome da profissão, e a
+    // procedência dele; o texto e, na profissão, a marca do mestre.
+    case 'name': {
+      const { text, approved } = decision as Extract<Decision, { mode: 'written' }>
+      const source = sourceOf(rules.items.get(slot.entity.id)!.provenance)
+      return { ...base, subject: slot.entity, source, result: { text, ...(approved && { approved }) } }
+    }
     case 'roll-effect':
       return {
         ...base,
@@ -322,7 +360,7 @@ function logDraft(rules: Rules, slot: SlotView, decision: Decision): LogDraft {
         ...roll(slot.dice),
       }
     case 'choose-entity': {
-      const option = slot.options.find((candidate) => decision.mode === 'chosen' && candidate.id === decision.value)!
+      const option = optionOf(slot, (decision as Extract<Decision, { mode: 'chosen' }>).value)!
       return { ...base, subject: null, source: sourceOf(option.provenance), result: { entity: { id: option.id, name: option.name } } }
     }
     case 'attribute-shift': {
@@ -572,6 +610,7 @@ export function createCharacterSession({
      * FR-DEC-018), salvo no `attribute-shift`, que é uma vez só (FR-STEP-010; FEAT-008 D3). O valor da ativa devolve `ok`
      * sem gravar (D13). Na tabela, a escolhida leva o contador da prévia (D5). Com suspensas ou restauradas,
      * `needs-confirmation` e `pending` (FEAT-011 §3.2).
+     * Aceita também a troca de uma vaga `table`, sem livro, e a leitura de um idioma de nome digitado (FEAT-032 §3.3).
      */
     async decide(key: string, value: DecisionValue): Promise<DecideResult> {
       const refused = blocked()
@@ -581,10 +620,10 @@ export function createCharacterSession({
       if (!slot) return { ok: false, reason: 'unknown-slot' }
       if (slot.kind === 'attribute-shift' && slot.decided) return { ok: false, reason: 'already-decided' }
       if (!isValid(slot, value)) return { ok: false, reason: 'invalid-value' }
-      if (slot.decided && slot.value === value) return { ok: true }
+      if (isCurrent(slot, value)) return { ok: true }
       const rolls = priorRolls(before, slot)
-      const table = slot.kind === 'table' ? { book: slot.table.provenance.book, ...(rolls !== undefined && { rolls }) } : {}
-      return record(before, slot, 'decide', { mode: 'chosen', value, ...table })
+      const book = slot.kind === 'table' && tradeOf(value) === undefined && { book: slot.table.provenance.book }
+      return record(before, slot, 'decide', { mode: 'chosen', value, ...book, ...(rolls !== undefined && { rolls }) })
     },
 
     /**
@@ -622,10 +661,11 @@ export function createCharacterSession({
      * pipeline comum. O texto é aparado nas pontas e guardado como foi digitado; vazio dá `empty-text`, e mais de 2.000
      * caracteres, `invalid-value` (D3). Com o mesmo texto da ativa escrita, `ok` sem gravar (D5). Leva o livro da versão
      * vigente e o contador da prévia (FEAT-011 D5). O comando não confere se o Write está em `modes` (D4).
-     * Na vaga `name` (FEAT-012 §3.3, D7), o nome de um idioma `typed`: até 100 caracteres, sem livro nem contador; a vaga
-     * não tem filhas, então nunca abre o diálogo.
+     * Na vaga `name` (FEAT-012 §3.3, D7), o nome de um idioma `typed` ou de uma profissão: até 100 caracteres, sem livro
+     * nem contador; a vaga não tem filhas, então nunca abre o diálogo. `approved`, a marca do nome combinado com o mestre,
+     * só vale no de uma profissão; mudar só a marca é uma substituição (FEAT-032 §3.3, D2).
      */
-    async write(key: string, text: string): Promise<DecideResult> {
+    async write(key: string, text: string, { approved = false }: { approved?: boolean } = {}): Promise<DecideResult> {
       const refused = blocked()
       if (refused) return refused
       const before = snapshot as Ready
@@ -633,12 +673,13 @@ export function createCharacterSession({
       if (!slot) return { ok: false, reason: 'unknown-slot' }
       // A `roll-effect` só tem Roll e Enter result (FR-STEP-014).
       if (slot.kind !== 'table' && slot.kind !== 'name') return { ok: false, reason: 'invalid-value' }
+      if (approved && !(slot.kind === 'name' && slot.of === 'profession')) return { ok: false, reason: 'invalid-value' }
       const trimmed = text.trim()
       if (trimmed === '') return { ok: false, reason: 'empty-text' }
       if (slot.kind === 'name') {
         if (trimmed.length > NAME_MAX) return { ok: false, reason: 'invalid-value' }
-        if (slot.decided && slot.value === trimmed) return { ok: true }
-        return record(before, slot, 'write', { mode: 'written', text: trimmed })
+        if (slot.decided && slot.value === trimmed && (slot.approved ?? false) === approved) return { ok: true }
+        return record(before, slot, 'write', { mode: 'written', text: trimmed, ...(approved && { approved }) })
       }
       if (trimmed.length > WRITTEN_MAX) return { ok: false, reason: 'invalid-value' }
       if (slot.decided && slot.result?.mode === 'written' && slot.result.text === trimmed) return { ok: true }

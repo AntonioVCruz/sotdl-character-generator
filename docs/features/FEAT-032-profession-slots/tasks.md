@@ -25,7 +25,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
       A segunda passada (`owned`, `ineligible`, `unavailable`) no lugar do `withOwned`, também nas tabelas aninhadas e nas trocas; `countsAsOpen` exportada e usada no `evaluate` e no `pendingIn`.
       Pronto quando: os testes do AC-7 ao AC-11 passam, e o caso que discrimina do AC-8 foi visto falhar com o `withOwned` antigo (dizer como no relato da tarefa); typecheck e lint verdes.
 
-- [ ] T5 — Sessão: trocar, ler e nomear com a marca (design §3.3)
+- [x] T5 — Sessão: trocar, ler e nomear com a marca (design §3.3)
       `isValid`, `decide` com os valores novos, `write` com `approved`, `logDraft`.
       Pronto quando: os testes do AC-15 e do AC-16 e o de abertura do AC-17 passam; typecheck e lint verdes.
 

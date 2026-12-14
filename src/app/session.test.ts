@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import core from '../../packs/sotdl.core.json'
+import { withProfessionSlots } from '../../test-support/profession-slots'
 import type { CharacterDocument, Decision } from '../content'
 import { createApp, type CharacterSummary, type Repository } from '.'
 
@@ -2192,5 +2193,276 @@ describe('character session: languages granted by a result (FEAT-012)', () => {
     expect(slotIn(session, D_LANGUAGE)).toMatchObject({ decided: true, value: 'language:elvish' })
     expect(storyOf(session)).toMatchObject({ status: 'done', decided: 7, open: 0, total: 7 })
     expect(random).toHaveBeenCalledTimes(2)
+  })
+})
+
+// FEAT-032 T5: trocar, ler e nomear com a marca (technical-design §3.3). Até a T9, o core ganha as vagas pelo ajudante.
+// Nomes de profissão inventados (P22); só Artisan vem do pacote.
+const PROFESSIONS = 'step:professions-languages'
+const P1 = 'profession-1'
+const P2 = 'profession-2'
+const P1_CRIMINAL = `${P1}=3/profession`
+const P1_NAME = `${P1_CRIMINAL}=7/name`
+const P1_SPEAK = `${P1}=speak/language`
+const P1_SPOKEN_NAME = `${P1_SPEAK}=secret-language/name`
+const P2_READ = `${P2}=read/language`
+const PROFESSION_TYPES = { id: 'table:profession-types', name: 'Profession Types' }
+const CRIMINAL_PROFESSIONS = { id: 'table:criminal-professions', name: 'Criminal Professions' }
+const PROFESSIONS_STEP = { id: PROFESSIONS, name: 'Professions & languages' }
+const coreEntry = (value: string): Decision => ({ mode: 'chosen', value, book: CORE })
+const coreWithSlots = withProfessionSlots(core)
+
+/** O Dwarf com as vagas de profissão e as decisões dadas, sem log, com sorteio fixo. */
+async function withProfessions(decisions: Record<string, Decision> = {}, document: unknown = null, random = sequence([])) {
+  const memory = memoryRepository()
+  memory.docs.set('id-1', document ?? { ...stored({}, [CORE]), decisions: { ancestry: { mode: 'chosen', value: 'ancestry:dwarf' }, ...decisions } })
+  const serving = vi.fn(async (url: string) => ({ ok: true, status: 200, json: async () => (url === '/packs/sotdl.core.json' ? coreWithSlots : files[url]) }))
+  const session = createApp({ ...deps, repository: memory.repository, packs: { baseUrl: '/', fetch: serving }, random, lastStep: memoryLastStep() }).createSession()
+  await session.open('id-1')
+  return { ...memory, session, random }
+}
+/** A Profession 1 em Criminal 7, sem nome. */
+const criminal7 = { [P1]: coreEntry('3'), [P1_CRIMINAL]: coreEntry('7') }
+
+describe('character session: profession names and the GM mark (FEAT-032)', () => {
+  it('FR-DEC-009, FR-STEP-019, FR-LOG-003, NFR-REL-001: the trimmed name is written without book and logged with its table; the view changes before the save (AC-15)', async () => {
+    const { session, docs, repository } = await withProfessions(criminal7)
+    const release = holdNextSave(repository)
+    const naming = session.write(P1_NAME, '  Bell-counter\n')
+    expect(ready(session).save).toBe('saving')
+    expect(slotIn(session, P1_NAME)).toMatchObject({ decided: true, value: 'Bell-counter' })
+    expect(ready(session).view.summary.gained.professions.map((profession) => profession.name)).toEqual(['Bell-counter'])
+    release()
+    await expect(naming).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1_NAME]).toEqual({ mode: 'written', text: 'Bell-counter', logged: 1 })
+    expect(saved.log).toEqual([
+      {
+        id: 1,
+        at: AT,
+        kind: 'decision',
+        slot: P1_NAME,
+        slotKind: 'name',
+        step: PROFESSIONS_STEP,
+        origin: CRIMINAL_PROFESSIONS,
+        mode: 'written',
+        subject: CRIMINAL_PROFESSIONS,
+        source: { book: CORE, abbr: 'CORE', page: 24 },
+        result: { text: 'Bell-counter' },
+      },
+    ])
+  })
+
+  it('FR-DEC-009: naming a profession refuses an empty text and more than 100 characters after the trim; the mark is refused off a profession name; nothing is saved (AC-15)', async () => {
+    const { session, repository } = await withProfessions({ ...criminal7, [P2]: { mode: 'chosen', value: { trade: 'speak' } }, [`${P2}=speak/language`]: { mode: 'chosen', value: 'language:secret-language' } })
+    const before = ready(session)
+    const approved = { approved: true }
+    for (const text of ['', '  ', '\n\t']) await expect(session.write(P1_NAME, text, approved)).resolves.toEqual(emptyText)
+    await expect(session.write(P1_NAME, ` ${'a'.repeat(101)} `, approved)).resolves.toEqual(invalidValue)
+    await expect(session.write(`${P1_CRIMINAL}=8/name`, 'Bell-counter', approved)).resolves.toEqual({ ok: false, reason: 'unknown-slot' })
+    // Num idioma ou numa tabela, a marca não existe: a recusa vem antes da do texto.
+    await expect(session.write(`${P2}=speak/language=secret-language/name`, NAMED, approved)).resolves.toEqual(invalidValue)
+    await expect(session.write(`${P2}=speak/language=secret-language/name`, '', approved)).resolves.toEqual(invalidValue)
+    await expect(session.write(D_APPEARANCE, OWN, approved)).resolves.toEqual(invalidValue)
+    expect(session.getSnapshot()).toBe(before)
+    expect(repository.save).not.toHaveBeenCalled()
+    await expect(session.write(P1_NAME, 'a'.repeat(100), approved)).resolves.toEqual({ ok: true })
+  })
+
+  it('FR-STEP-019, FR-LOG-003, FR-LOG-007: approved goes to the decision and the log; the same text with the same mark saves nothing; changing only the mark replaces it (AC-15; D2)', async () => {
+    const { session, docs, repository } = await withProfessions(criminal7)
+    await expect(session.write(P1_NAME, 'Fog-seller', { approved: true })).resolves.toEqual({ ok: true })
+    expect(savedDocument(docs).decisions[P1_NAME]).toEqual({ mode: 'written', text: 'Fog-seller', approved: true, logged: 1 })
+    expect(savedDocument(docs).log[0]).toMatchObject({ result: { text: 'Fog-seller', approved: true } })
+    expect(ready(session).view.summary.gained.professions[0]).toMatchObject({ name: 'Fog-seller', approved: true })
+
+    vi.mocked(repository.save).mockClear()
+    await expect(session.write(P1_NAME, ' Fog-seller ', { approved: true })).resolves.toEqual({ ok: true })
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.write(P1_NAME, 'Fog-seller')).resolves.toEqual({ ok: true })
+    expect(repository.save).toHaveBeenCalledTimes(1)
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P1_NAME]).toEqual({ mode: 'written', text: 'Fog-seller', logged: 2 })
+    expect(saved.earlier).toBeUndefined()
+    expect(saved.log.slice(1)).toEqual([
+      expect.objectContaining({ id: 2, kind: 'decision', slot: P1_NAME, result: { text: 'Fog-seller' } }),
+      { id: 3, at: AT, kind: 'undone', slot: P1_NAME, ref: 1, reason: 'replaced', by: 2 },
+    ])
+    await expect(session.write(P1_NAME, 'Fog-seller', { approved: false })).resolves.toEqual({ ok: true })
+    expect(repository.save).toHaveBeenCalledTimes(1)
+  })
+
+  it('FR-STEP-019, FR-LOG-008: the craft of the Artisan of Background 12 is named with the source of Common Professions, and clear brings the printed name back (AC-15; D3)', async () => {
+    const { session, docs } = await withProfessions({ [D_BACKGROUND]: coreEntry('12') })
+    const CRAFT = `${D_BACKGROUND}=12/profession`
+    const professions = () => ready(session).view.summary.gained.professions.map(({ name, printed }) => [name, printed])
+    expect(professions()).toEqual([['Artisan', undefined]])
+    await expect(session.clear(CRAFT)).resolves.toEqual({ ok: false, reason: 'not-decided' })
+    await expect(session.write(CRAFT, 'Lamp-mender')).resolves.toEqual({ ok: true })
+    expect(professions()).toEqual([['Lamp-mender', 'Artisan']])
+    expect(savedDocument(docs).log[0]).toMatchObject({
+      slotKind: 'name',
+      step: { id: STORY, name: 'Story' },
+      origin: DWARF_BACKGROUND,
+      subject: { id: 'table:common-professions', name: 'Common Professions' },
+      source: { book: CORE, abbr: 'CORE', page: 24 },
+      result: { text: 'Lamp-mender' },
+    })
+    await expect(session.clear(CRAFT)).resolves.toEqual({ ok: true })
+    expect(professions()).toEqual([['Artisan', undefined]])
+    expect(savedDocument(docs).decisions[CRAFT]).toBeUndefined()
+    expect(savedDocument(docs).log.at(-1)).toEqual({ id: 2, at: AT, kind: 'undone', slot: CRAFT, ref: 1, reason: 'cleared' })
+  })
+})
+
+describe('character session: trading a profession for a language (FEAT-032)', () => {
+  it('FR-STEP-017, FR-DEC-017, FR-DEC-018, FR-CHG-018, FR-LOG-001: a named profession traded to speak waits with the entry and the name set aside; Apply and Elvish; back to the same type, Elvish is set aside and the name restored (AC-16)', async () => {
+    const { session, docs, repository, random } = await withProfessions(criminal7)
+    await session.write(P1_NAME, 'Bell-counter')
+    vi.mocked(repository.save).mockClear()
+    const named = ready(session)
+
+    await expect(session.decide(P1, { trade: 'speak' })).resolves.toEqual(needsConfirmation)
+    const pending = ready(session).pending!
+    expect(pending).toMatchObject({ kind: 'decide', key: P1 })
+    expect(pending.impact.setAside.map((item) => item.key)).toEqual([P1_CRIMINAL, P1_NAME])
+    expect(pending.impact.restored).toEqual([])
+    expect(pending.impact.undone).toEqual(coreEntry('3'))
+    expect(ready(session).document).toBe(named.document)
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    const traded = savedDocument(docs)
+    expect(traded.decisions[P1]).toEqual({ mode: 'chosen', value: { trade: 'speak' }, logged: 2 })
+    expect(traded.decisions[P1_NAME]).toEqual({ mode: 'written', text: 'Bell-counter', logged: 1, setAside: true })
+    // A fonte é a da etapa (CORE p.23), que tem a regra da troca (§3.3, "Log").
+    expect(traded.log[1]).toEqual({
+      id: 2,
+      at: AT,
+      kind: 'decision',
+      slot: P1,
+      slotKind: 'table',
+      step: PROFESSIONS_STEP,
+      origin: null,
+      mode: 'chosen',
+      subject: PROFESSION_TYPES,
+      source: { book: CORE, abbr: 'CORE', page: 23 },
+      result: { trade: 'speak' },
+    })
+    expect(traded.log.slice(2).map((entry) => [entry.kind, entry.slot])).toEqual([
+      ['undone', P1],
+      ['set-aside', P1_CRIMINAL],
+      ['set-aside', P1_NAME],
+    ])
+    expect(ready(session).view.summary.gained.professions).toEqual([])
+
+    await expect(session.decide(P1_SPEAK, 'language:elvish')).resolves.toEqual({ ok: true })
+    const spoken = ready(session).view.summary.gained.languages.find((language) => language.name === 'Elvish')
+    expect(spoken).toMatchObject({ abilities: ['speak'], origins: [{ origin: { kind: 'trade', key: P1, label: 'Profession 1', slot: P1_SPEAK } }] })
+
+    await expect(session.decide(P1, '3')).resolves.toEqual(needsConfirmation)
+    const back = ready(session).pending!.impact
+    expect(back.setAside.map((item) => item.key)).toEqual([P1_SPEAK])
+    expect(back.restored.map((item) => item.key)).toEqual([P1_CRIMINAL, P1_NAME])
+    await expect(session.confirm()).resolves.toEqual({ ok: true })
+    expect(savedDocument(docs).decisions[P1_SPEAK]).toMatchObject({ value: 'language:elvish', setAside: true })
+    expect(ready(session).view.summary.gained.professions.map((profession) => profession.name)).toEqual(['Bell-counter'])
+    expect(random).not.toHaveBeenCalled()
+  })
+
+  it('FR-STEP-017, FR-DEC-016, NFR-REL-001: the trade is chosen, without book, with the counter of the slot; the view changes before the save, the same trade saves nothing, and an unknown one is refused (AC-16; D5 of FEAT-011)', async () => {
+    const { session, docs, repository } = await withProfessions({
+      [P1]: { mode: 'rolled', dice: [3], modifier: 0, total: 3, entry: '3', rolls: 2, book: CORE },
+    })
+    const release = holdNextSave(repository)
+    const trading = session.decide(P1, { trade: 'read' })
+    expect(ready(session)).toMatchObject({ save: 'saving' })
+    expect(slotIn(session, P1)).toMatchObject({ decided: true, result: { mode: 'traded', trade: 'read' } })
+    release()
+    await expect(trading).resolves.toEqual({ ok: true })
+    expect(savedDocument(docs).decisions[P1]).toEqual({ mode: 'chosen', value: { trade: 'read' }, rolls: 2, logged: 1 })
+
+    vi.mocked(repository.save).mockClear()
+    const before = ready(session)
+    await expect(session.decide(P1, { trade: 'read' })).resolves.toEqual({ ok: true })
+    await expect(session.decide(P1, { trade: 'write' })).resolves.toEqual(invalidValue)
+    // Só a vaga raiz tem troca; a ancestralidade e uma tabela da Story, não.
+    await expect(session.decide(D_AGE, { trade: 'read' })).resolves.toEqual(invalidValue)
+    await expect(session.decide('ancestry', { trade: 'read' })).resolves.toEqual(invalidValue)
+    expect(session.getSnapshot()).toBe(before)
+    expect(repository.save).not.toHaveBeenCalled()
+
+    // De uma troca para a outra, e de volta a uma entrada, que leva o livro e o contador. No log, a `decision` e a `undone`
+    // de cada substituição: 1 e 2, 3 e 4, e a 5 desta.
+    await expect(session.decide(P1, { trade: 'speak' })).resolves.toEqual({ ok: true })
+    await expect(session.decide(P1, '4')).resolves.toEqual({ ok: true })
+    expect(savedDocument(docs).decisions[P1]).toEqual({ mode: 'chosen', value: '4', book: CORE, rolls: 2, logged: 5 })
+  })
+
+  it('FR-DEC-010, FR-DEC-013, FR-LOG-001: the reading takes a language by id and a spoken Secret Language by its name, logged with that name; a dimmed option is taken, and what is not an option is refused (AC-15, §3.3; P7)', async () => {
+    const { session, docs, repository } = await withProfessions({ [P2]: { mode: 'chosen', value: { trade: 'read' } } })
+    await session.decide(P1, { trade: 'speak' })
+    await session.decide(P1_SPEAK, 'language:secret-language')
+    await session.write(P1_SPOKEN_NAME, NAMED)
+    const reading = slotIn(session, P2_READ)
+    const option = reading?.kind === 'choose-entity' ? reading.options.find((candidate) => candidate.name === NAMED) : undefined
+    expect(option?.named).toEqual({ language: 'language:secret-language', name: NAMED })
+
+    vi.mocked(repository.save).mockClear()
+    await expect(session.decide(P2_READ, 'language:secret-language')).resolves.toEqual(invalidValue)
+    await expect(session.decide(P2_READ, { language: 'language:secret-language', name: 'Other cant' })).resolves.toEqual(invalidValue)
+    await expect(session.decide(P2_READ, { language: 'language:dead-languages', name: NAMED })).resolves.toEqual(invalidValue)
+    await expect(session.decide(P1_SPEAK, { language: 'language:secret-language', name: NAMED })).resolves.toEqual(invalidValue)
+    expect(repository.save).not.toHaveBeenCalled()
+
+    await expect(session.decide(P2_READ, option!.named!)).resolves.toEqual({ ok: true })
+    const saved = savedDocument(docs)
+    expect(saved.decisions[P2_READ]).toMatchObject({ mode: 'chosen', value: { language: 'language:secret-language', name: NAMED } })
+    expect(saved.log.at(-1)).toMatchObject({
+      slot: P2_READ,
+      slotKind: 'choose-entity',
+      origin: PROFESSION_TYPES,
+      subject: null,
+      source: { book: CORE, abbr: 'CORE', page: 10 },
+      result: { entity: { id: 'language:secret-language', name: NAMED } },
+    })
+    const line = ready(session).view.summary.gained.languages.find((language) => language.name === NAMED)
+    expect(line?.abilities).toEqual(['speak', 'read'])
+    vi.mocked(repository.save).mockClear()
+    await expect(session.decide(P2_READ, { language: 'language:secret-language', name: NAMED })).resolves.toEqual({ ok: true })
+    expect(repository.save).not.toHaveBeenCalled()
+
+    // A já possuída e a não falada são opções esmaecidas: a tela as desabilita, o comando as aceita (P7).
+    for (const id of ['language:dwarfish', 'language:elvish']) {
+      await expect(session.decide(P2_READ, id)).resolves.toEqual({ ok: true })
+      expect(savedDocument(docs).decisions[P2_READ]).toMatchObject({ value: id })
+      expect(slotIn(session, P2_READ)).toMatchObject({ decided: true, value: id })
+    }
+  })
+})
+
+describe('character session: opening a character saved before the profession slots (FEAT-032)', () => {
+  it('FR-CONT-015, FR-STEP-016: a complete Dwarf with a named Secret Language opens with nothing saved and no notice, the two professions as its open decisions and the rest of the view the same (AC-17)', async () => {
+    const { session: first, docs } = await background13()
+    await first.decide(D_LANGUAGE, 'language:secret-language')
+    await first.write(D_NAME, NAMED)
+    for (const [key, entry] of [[D_HATRED, '1-2'], [D_AGE, '3'], [D_BUILD, '3'], [D_APPEARANCE, '3-4'], [D_PERSONALITY, '3']]) await first.decide(key, entry)
+    const before = ready(first).view
+    expect(before.openDecisions).toEqual([])
+    const document = savedDocument(docs)
+
+    const { session, repository } = await withProfessions({}, document)
+    expect(repository.save).not.toHaveBeenCalled()
+    const snapshot = ready(session)
+    expect(snapshot.notice).toBeUndefined()
+    expect(snapshot.document).toEqual(document)
+    const { view } = snapshot
+    expect(view.openDecisions.map((decision) => decision.key)).toEqual([P1, P2])
+    expect(view.slots.filter((slot) => ![P1, P2].includes(slot.key))).toEqual(before.slots)
+    expect(view.steps.filter((step) => step.id !== PROFESSIONS)).toEqual(before.steps.filter((step) => step.id !== PROFESSIONS))
+    expect(view.summary).toEqual(before.summary)
+    expect(view.setAside).toEqual([])
+    expect(view.ancestry).toBe(before.ancestry)
   })
 })
