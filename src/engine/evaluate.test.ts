@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Book, CharacterDocument, Decision, DecisionValue } from '../content'
 import { evaluate, preview, resolve, rollAllKeys, type Resolved, type Rules, type SlotView } from '.'
-import { parentKey, type CharacterView } from './evaluate'
+import { parentKey, type CharacterView, type EntryView } from './evaluate'
 
 // Pacote fictício: três etapas, uma ancestralidade com concessões (como o Human) e uma sem (como o Dwarf).
 const book: Book = {
@@ -1094,5 +1094,98 @@ describe('evaluate: languages granted by an entry (FEAT-012)', () => {
     const unnamed = evaluate(tongueRules, past4({ [FIRST]: pick('cant'), [SECOND]: pick('trade') }))
     expect(unnamed.summary.gained.languages.map((line) => line.id)).toEqual(['language:trade'])
     expect(unnamed.openDecisions.map((decision) => decision.key)).toContain(nameKey(FIRST, 'cant'))
+  })
+})
+
+// Pacote fictício da FEAT-032: uma ancestralidade que fala um idioma e só lê outro, uma vaga raiz `table` com trocas, e
+// uma concessão de profissão para uma entrada que não pede especialidade.
+const scribeBook: Book = {
+  ...book,
+  components: [
+    {
+      id: 'base',
+      type: 'adds',
+      default: 'on',
+      items: [
+        { id: 'procedure:test', steps: ['step:origin', 'step:craft'] },
+        { id: 'step:origin', name: 'Origin', page: 1, slots: { ancestry: { kind: 'choose-entity', of: 'ancestry' } } },
+        {
+          id: 'step:craft',
+          name: 'Craft',
+          page: 2,
+          requires: ['step:origin'],
+          slots: {
+            craft: { kind: 'table', name: 'Craft', table: 'table:kinds', trade: { speak: { abilities: ['speak'] }, read: { abilities: ['read'] } } },
+            'second-craft': { kind: 'table', name: 'Second craft', table: 'table:kinds' },
+          },
+        },
+        { id: 'language:rune', name: 'Rune', page: 4 },
+        { id: 'language:trade', name: 'Trade', page: 4 },
+        {
+          id: 'table:kinds',
+          name: 'Craft Kinds',
+          page: 7,
+          dice: { count: 1, sides: 6 },
+          regime: 'choice',
+          entries: {
+            '1-3': { grants: { fixed: { kind: 'profession', table: 'table:crafts', entry: '1' } } },
+            '4-6': { grants: { next: { kind: 'table', table: 'table:crafts' } } },
+          },
+        },
+        {
+          id: 'table:crafts',
+          name: 'Crafts',
+          page: 8,
+          dice: { count: 1, sides: 6 },
+          regime: 'choice',
+          field: 'professions',
+          names: true,
+          entries: { '1': { name: 'Tinker' }, '2-5': {}, '6': { repeatable: true } },
+        },
+        { id: 'ancestry:scribe', name: 'Scribe', page: 5, attributes: {}, languages: { 'language:trade': ['speak'], 'language:rune': ['read'] } },
+      ],
+    },
+  ],
+}
+const scribeRules = resolve([scribeBook], ['test.book'])
+const scribe = (decisions: Record<string, Decision>): CharacterDocument => ({
+  ...character(),
+  decisions: { ancestry: { mode: 'chosen', value: 'ancestry:scribe' }, ...decisions },
+})
+const tradeFor = (trade: string): Decision => ({ mode: 'chosen', value: { trade } })
+
+describe('evaluate: "already yours" by ability and by profession (FEAT-032)', () => {
+  const marks = (view: CharacterView, key: string) => {
+    const slot = slotAt(view, key)
+    return slot?.kind === 'choose-entity' ? slot.options.map((option) => [option.name, option.owned ?? false, option.ineligible ?? false]) : undefined
+  }
+  const owned = (entries: EntryView[]) => entries.flatMap((entry) => (entry.owned ? [entry.key] : []))
+  const linked = (view: CharacterView, key: string) => {
+    const grant = tableAt(view, key).table.entries.flatMap((entry) => entry.grants).find((candidate) => candidate.kind === 'table')
+    return grant?.kind === 'table' ? owned(grant.table.entries) : undefined
+  }
+
+  it('FR-DEC-013: a language the ancestry only reads is not "already yours" where the choice is to speak (AC-8, discriminating)', () => {
+    expect(marks(evaluate(scribeRules, scribe({ craft: tradeFor('speak') })), 'craft=speak/language')).toEqual([
+      ['Rune', false, false],
+      ['Trade', true, false],
+    ])
+  })
+
+  it('FR-DEC-011, FR-DEC-013: to read, the read one is "already yours" and not spoken, and the spoken one is free (AC-8)', () => {
+    expect(marks(evaluate(scribeRules, scribe({ craft: tradeFor('read') })), 'craft=read/language')).toEqual([
+      ['Rune', true, 'not-spoken'],
+      ['Trade', false, false],
+    ])
+  })
+
+  it('FR-DEC-013: the entry given by a profession grant, not repeatable, is "already yours" in the other slot, not in its own (AC-11)', () => {
+    const view = evaluate(scribeRules, scribe({ craft: chosen('1-3'), 'second-craft': chosen('4-6') }))
+    expect(linked(view, 'second-craft')).toEqual(['1'])
+    expect(owned(tableAt(view, 'second-craft=4-6/next').table.entries)).toEqual(['1'])
+    expect(linked(view, 'craft')).toEqual([])
+    // A que pede especialidade nunca, e a de faixa, sim.
+    const taken = (entry: string) => linked(evaluate(scribeRules, scribe({ craft: chosen('4-6'), 'craft=4-6/next': chosen(entry) })), 'second-craft')
+    expect([taken('6'), taken('2-5')]).toEqual([[], ['2-5']])
   })
 })

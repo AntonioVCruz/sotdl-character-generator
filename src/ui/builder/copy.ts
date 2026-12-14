@@ -1,4 +1,5 @@
 import {
+  countsAsOpen,
   formatNumber,
   type Ability,
   type CharacteristicSummary,
@@ -77,9 +78,9 @@ export const isTablesStep = (step: Pick<StepView, 'id'>, slots: SlotView[]) =>
   !slots.some((slot) => slot.stepId === step.id && slot.source === null) &&
   slots.some((slot) => slot.stepId === step.id && slot.kind === 'table')
 
-/** Pendências de uma etapa sem decisão. A vaga opcional nunca é pendência (FEAT-008 D2). */
+/** Pendências de uma etapa, pela regra do motor: a vaga opcional e a sem opção nunca são pendência (FEAT-008 D2; FEAT-032 D6). */
 export const pendingIn = (step: Pick<StepView, 'id'>, slots: SlotView[]) =>
-  slots.filter((slot) => slot.stepId === step.id && !slot.decided && !('optional' in slot && slot.optional))
+  slots.filter((slot) => slot.stepId === step.id && countsAsOpen(slot))
 
 const ownText = (step: StepView, slots: SlotView[]) =>
   (isTablesStep(step, slots) ? TABLES_STEP_TEXT[step.id] : undefined) ?? STEP_TEXT[step.id]

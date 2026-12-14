@@ -21,7 +21,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
       Raiz `table`, troca, `tableSlots` pela concessão `table` com a `TableView` ligada, vaga do nome de profissão (obrigatória e opcional), `label`, `abilities` na vaga de idioma, `gains` com a troca, a leitura e as profissões, `OpenDecision`, `openDecisions` sem etapa bloqueada. Os leitores da `ui` do §2 tratam os casos novos com o mínimo que compila e não muda a tela de hoje.
       Pronto quando: os testes do AC-3 ao AC-6 passam; a expectativa 2 do §7 mudada; typecheck e lint verdes.
 
-- [ ] T4 — Motor: "already yours" por habilidade e vaga sem opção (design §3.2; D4, D6)
+- [x] T4 — Motor: "already yours" por habilidade e vaga sem opção (design §3.2; D4, D6)
       A segunda passada (`owned`, `ineligible`, `unavailable`) no lugar do `withOwned`, também nas tabelas aninhadas e nas trocas; `countsAsOpen` exportada e usada no `evaluate` e no `pendingIn`.
       Pronto quando: os testes do AC-7 ao AC-11 passam, e o caso que discrimina do AC-8 foi visto falhar com o `withOwned` antigo (dizer como no relato da tarefa); typecheck e lint verdes.
 

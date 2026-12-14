@@ -54,10 +54,17 @@ export interface EntityOption {
   provenance: Provenance
   /** Linha de mecânica gerada dos dados (FR-CONT-009). */
   mechanics: string[]
-  /** "Already yours" (FEAT-012 D9; FR-DEC-013): o personagem já fala o idioma por outra origem. Só exibição. */
+  /**
+   * "Already yours" (FEAT-012 D9; FR-DEC-013): o personagem já tem por outra origem tudo o que a vaga dá no idioma
+   * (FEAT-032 §3.2). Só exibição.
+   */
   owned?: true
+  /** Por que a regra impede a opção (P31): ler pede um idioma que o personagem fala. Só exibição (FEAT-032 D5). */
+  ineligible?: 'not-spoken'
   /** O nome se digita (FEAT-012 D3). */
   typed?: true
+  /** Na leitura de um `typed`: o valor a decidir, com o nome com que ele foi falado (FEAT-032 §3.2). */
+  named?: NamedLanguage
 }
 
 interface SlotBase {
@@ -101,6 +108,8 @@ export interface EntryView {
   name?: string
   /** A entrada pede uma especialidade: pode se repetir (FEAT-032 D4). */
   repeatable?: true
+  /** "Already yours" (FR-DEC-013): numa tabela de nomes, o personagem já tem a profissão por outra origem. Só exibição. */
+  owned?: true
   effects: EffectView[]
   /** Concessões da entrada (FEAT-012 §3.2); `[]` na entrada sem concessão. */
   grants: EntryGrantView[]
@@ -121,6 +130,8 @@ export interface TradeView {
   id: string
   abilities: Ability[]
   slot: string
+  /** Nenhum idioma a escolher nela: todos já possuídos ou impedidos (FEAT-032 D6). */
+  unavailable?: true
 }
 
 export type TableMode = 'roll' | 'choose' | 'enter' | 'write' | 'trade'
@@ -175,6 +186,8 @@ export type SlotView =
       from?: ResultRef
       abilities?: Ability[]
       named?: string
+      /** Sem decisão e sem opção disponível: não conta como aberta (FEAT-032 D6). A validade não a lê. */
+      unavailable?: true
     })
   // O nome de um idioma `typed` (FEAT-012 D7), filha da vaga do idioma: `source` e `entity` são o idioma, `from` o da mãe.
   // O nome de uma profissão (FEAT-032 D2, D3), filha da entrada que a dá: `entity` é a tabela do nome, `from` a tabela e a
@@ -454,15 +467,14 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
   const tree = slotTree(rules, character, checked)
   const root = tree.find((slot) => slot.kind === 'choose-entity' && slot.of === 'ancestry' && slot.decided)
   const ancestry = root ? (rules.items.get(root.value as string) as AncestryItem) : null
-  const slots = withOwned(tree, ancestry)
+  const granted = gains(tree)
+  const slots = withPossessions(rules, tree, languagesHeld(rules, ancestry, granted))
 
-  const required = slots.filter((slot) => !isOptional(slot))
-  const rootOpen = (stepId: string) => required.some((slot) => slot.stepId === stepId && isRootKey(slot.key) && !slot.decided)
+  const rootOpen = (stepId: string) => slots.some((slot) => slot.stepId === stepId && isRootKey(slot.key) && countsAsOpen(slot))
   const steps = rules.steps.map((step, index): StepView => {
     const all = slots.filter((slot) => slot.stepId === step.id)
-    const own = required.filter((slot) => slot.stepId === step.id)
-    const decided = own.filter((slot) => slot.decided).length
-    const open = own.length - decided
+    const decided = all.filter((slot) => slot.decided && !isOptional(slot)).length
+    const open = all.filter(countsAsOpen).length
     // Só vaga raiz obrigatória de etapa em `requires` bloqueia; vaga concedida nunca bloqueia etapa (P4, FR-FLOW-007).
     const lockedBy = (step.requires ?? []).filter(rootOpen)
     // FEAT-008 §3.3: `done` com ao menos uma vaga (contando as opcionais) e nenhuma obrigatória aberta; `open` com
@@ -488,7 +500,7 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
       lockedBy,
       decided,
       open,
-      total: own.length,
+      total: decided + open,
       ...(step.fields && { fields: step.fields }),
     }
   })
@@ -496,8 +508,8 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
   const stepIndex = new Map(steps.map((step) => [step.id, step.index]))
   // As vagas de uma etapa bloqueada não são pendência até ela se abrir (FR-FLOW-004; FEAT-032 §3.2).
   const locked = new Set(steps.filter((step) => step.status === 'locked').map((step) => step.id))
-  const openDecisions = required
-    .filter((slot) => !slot.decided && !locked.has(slot.stepId))
+  const openDecisions = slots
+    .filter((slot) => countsAsOpen(slot) && !locked.has(slot.stepId))
     .map(toOpenDecision)
     .sort((a, b) => stepIndex.get(a.stepId)! - stepIndex.get(b.stepId)!)
 
@@ -510,7 +522,7 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
     },
     modifiers(slots),
     resultEffects(slots),
-    gains(slots),
+    granted,
   )
   const setAside = setAsideOf(character, slots, checked)
   return { level: 0, ancestry: ancestry?.id ?? null, steps, slots, openDecisions, summary, setAside }
@@ -518,25 +530,112 @@ export function evaluate(rules: Rules, character: CharacterDocument): CharacterV
 
 const isOptional = (slot: SlotView) => 'optional' in slot && slot.optional === true
 
+/**
+ * A vaga conta como decisão aberta (FR-DEC-011): obrigatória, sem decisão e com alguma opção disponível (FEAT-032 D6). É a
+ * regra única dos contadores, de `openDecisions`, do status da etapa e das pendências da tela; a validade nunca a lê.
+ */
+export const countsAsOpen = (slot: SlotView): boolean =>
+  !slot.decided && !isOptional(slot) && !(slot.kind === 'choose-entity' && slot.unavailable === true)
+
 /** Toda vaga de idioma diz o que dá em `abilities` (FEAT-032 §3.2). */
 type LanguageSlot = Extract<SlotView, { kind: 'choose-entity' }> & { of: 'language'; abilities: Ability[] }
 const isLanguageSlot = (slot: SlotView): slot is LanguageSlot => slot.kind === 'choose-entity' && slot.of === 'language'
 
+/** A vaga `key` é a vaga `slot` ou descende dela. */
+const within = (key: string, slot: string) => key === slot || key.startsWith(`${slot}=`)
+
 /**
- * "Already yours" (FEAT-012 D9; FR-DEC-013), numa segunda passada depois da árvore: em cada vaga de idioma, `owned` nas
- * opções que o personagem já fala pela ancestralidade ou por outra vaga de idioma ativa, sem contar a própria vaga.
- * Nunca num idioma `typed` (D3). Só exibição: a validade não olha `owned`.
+ * O que o personagem já tem, numa segunda passada depois da árvore (FEAT-032 §3.2; FR-DEC-013, 011). Em cada vaga conta o
+ * que veio por outra origem, sem a própria vaga nem as descendentes dela: nas de idioma, `owned`, `ineligible` e
+ * `unavailable`; nas tabelas de nomes, também nas ligadas em `grants`, `owned`; nas trocas, `unavailable`. Só exibição e
+ * contagem: a validade não olha nenhuma das marcas (D6; FEAT-012 D9).
  */
-function withOwned(slots: SlotView[], ancestry: AncestryItem | null): SlotView[] {
-  const languageSlots = slots.filter(isLanguageSlot)
-  if (languageSlots.length === 0) return slots
-  const fromAncestry = Object.keys(ancestry?.languages ?? {})
-  return slots.map((slot) => {
-    if (!isLanguageSlot(slot)) return slot
-    const others = languageSlots.filter((other) => other.key !== slot.key && other.decided).map((other) => String(other.value))
-    const owned = new Set([...fromAncestry, ...others])
-    return { ...slot, options: slot.options.map((option) => (!option.typed && owned.has(option.id) ? { ...option, owned: true as const } : option)) }
+function withPossessions(rules: Rules, slots: SlotView[], languages: HeldLanguage[]): SlotView[] {
+  const professions = professionsHeld(slots)
+  return slots.map((slot): SlotView => {
+    if (isLanguageSlot(slot)) {
+      const read = slot.named === undefined ? undefined : { language: String(slot.value), name: slot.named }
+      const options = languageOptions(rules, languages, slot.abilities, slot.key, read)
+      return { ...slot, options, ...(!slot.decided && options.every(isBlocked) && { unavailable: true as const }) }
+    }
+    if (slot.kind !== 'table') return slot
+    const table = withOwnedEntries(slot.table, (id, entry) =>
+      professions.some((held) => held.table === id && held.entry === entry && !within(held.slot, slot.key)),
+    )
+    // Trocar substitui o resultado da vaga, então o que ele dá não conta contra a troca.
+    const trade = table.trade?.map((option) =>
+      languageOptions(rules, languages, option.abilities, slot.key).every(isBlocked) ? { ...option, unavailable: true as const } : option,
+    )
+    return { ...slot, table: { ...table, ...(trade && { trade }) } }
   })
+}
+
+const isBlocked = (option: EntityOption) => option.owned === true || option.ineligible !== undefined
+
+/** Um idioma que o personagem tem por uma origem; `joinLanguages` junta os iguais. */
+type HeldLanguage = Gains['languages'][number]
+
+/** Os idiomas da ancestralidade e depois os das vagas, cada um com o que dá e a origem (FR-STEP-020; FEAT-012 D8). */
+function languagesHeld(rules: Rules, ancestry: AncestryItem | null, granted: Gains): HeldLanguage[] {
+  if (!ancestry) return granted.languages
+  const origin: GainOrigin = { kind: 'ancestry', id: ancestry.id, name: ancestry.name }
+  const nameOf = nameIn(rules)
+  return [...Object.entries(ancestry.languages ?? {}).map(([id, abilities]) => ({ id, name: nameOf(id), abilities, origin })), ...granted.languages]
+}
+
+/**
+ * As opções de uma vaga de idioma (ou de uma troca da vaga `except`) que dá `abilities`, com as marcas. Contam os idiomas
+ * tidos fora de `except`:
+ * - `owned`, com todas as `abilities` da vaga já tidas no idioma; ao falar, nunca num `typed` (FEAT-012 D3);
+ * - sem `speak` (a leitura), `ineligible` no que não se fala, e, depois dos idiomas com nome, um por `typed` falado e
+ *   nomeado, pelo nome. O já lido (`read`) que não se fala mais vai para o fim, com o nome gravado (D5).
+ */
+function languageOptions(rules: Rules, languages: HeldLanguage[], abilities: Ability[], except: string, read?: NamedLanguage): EntityOption[] {
+  const held = joinLanguages(languages.filter(({ origin }) => origin.kind === 'ancestry' || !within(origin.slot, except)))
+  const speaks = abilities.includes('speak')
+  const marked = (option: EntityOption, line: GainedLanguage | undefined): EntityOption => ({
+    ...option,
+    ...(line && !(speaks && option.typed) && abilities.every((ability) => line.abilities.includes(ability)) && { owned: true as const }),
+    ...(!speaks && !line?.abilities.includes('speak') && { ineligible: 'not-spoken' as const }),
+  })
+  const items = languageItems(rules)
+  const options = items
+    .filter((item) => speaks || !item.typed)
+    .map((item) => marked(languageOption(item), item.typed ? undefined : held.find((line) => line.id === item.id)))
+  if (speaks) return options
+
+  const readKey = read && languageKey({ id: read.language, name: read.name, typed: true })
+  const isRead = (line: GainedLanguage) => languageKey(line) === readKey
+  const typed = held.filter((line) => line.typed && line.abilities.includes('speak'))
+  const byName = (language: string, name: string, line: GainedLanguage | undefined) =>
+    items.filter((item) => item.id === language).map((item) => marked({ ...languageOption(item), name, named: { language, name } }, line))
+  return [
+    ...options,
+    ...typed.flatMap((line) => byName(line.id, read && isRead(line) ? read.name : line.name, line)),
+    ...(read && !typed.some(isRead) ? byName(read.language, read.name, held.find(isRead)) : []),
+  ]
+}
+
+/** As profissões tidas, nomeadas ou não, e a vaga `table` que deu cada uma: a entrada de uma tabela de nomes, ou a concessão. */
+function professionsHeld(slots: SlotView[]): { table: string; entry: EntryKey; slot: string }[] {
+  return slots.flatMap((slot) => {
+    const entry = slot.kind === 'table' ? currentEntry(slot) : undefined
+    if (slot.kind !== 'table' || !entry) return []
+    const granted = entry.grants.flatMap((grant) => (grant.kind === 'profession' ? [{ table: grant.table.id, entry: grant.entry, slot: slot.key }] : []))
+    return slot.table.names ? [{ table: slot.table.id, entry: entry.key, slot: slot.key }, ...granted] : granted
+  })
+}
+
+/** A tabela com `owned` nas entradas de nomes já tidas, salvo as que pedem uma especialidade (D4), também nas ligadas. */
+function withOwnedEntries(table: TableView, isHeld: (table: string, entry: EntryKey) => boolean): TableView {
+  const entries = table.entries.map((entry): EntryView => {
+    const owned = table.names && !entry.repeatable && isHeld(table.id, entry.key)
+    const links = entry.grants.some((grant) => grant.kind === 'table')
+    if (!owned && !links) return entry
+    const grants = entry.grants.map((grant) => (grant.kind === 'table' ? { ...grant, table: withOwnedEntries(grant.table, isHeld) } : grant))
+    return { ...entry, ...(owned && { owned: true as const }), grants }
+  })
+  return { ...table, entries }
 }
 
 /** O que a avaliação dá ao resumo além da ancestralidade (FEAT-012 §3.2): idiomas e profissões de resultado. */
@@ -615,15 +714,18 @@ function gains(slots: SlotView[]): Gains {
   return { languages, professions }
 }
 
+/** O mesmo idioma (D14): pelo `id`, e, no `typed`, também pelo nome aparado sem diferença de maiúsculas. */
+const languageKey = ({ id, name, typed }: { id: string; name: string; typed?: true }) => (typed ? `${id}\n${name.trim().toLowerCase()}` : id)
+
 /**
  * Idiomas ganhos, juntos (D14): pelo `id`, e, no `typed`, pelo `id` e pelo nome aparado sem diferença de maiúsculas.
  * `abilities` é a união, na ordem fala, leitura, escrita; `origins` guarda cada origem com as suas.
  */
-function joinLanguages(gained: { id: string; name: string; typed?: true; abilities: Ability[]; origin: GainOrigin }[]): GainedLanguage[] {
+function joinLanguages(gained: HeldLanguage[]): GainedLanguage[] {
   const ORDER: Ability[] = ['speak', 'read', 'write']
   const lines = new Map<string, GainedLanguage>()
   for (const { id, name, typed, abilities, origin } of gained) {
-    const key = typed ? `${id}\n${name.trim().toLowerCase()}` : id
+    const key = languageKey({ id, name, typed })
     const line = lines.get(key) ?? { id, name, ...(typed && { typed }), abilities: [], origins: [] }
     line.origins.push({ abilities, origin })
     line.abilities = ORDER.filter((ability) => line.abilities.includes(ability) || abilities.includes(ability))
@@ -968,6 +1070,17 @@ function tableSlots(
 const writtenName = (decision: Decision): { value: string; approved?: true } | undefined =>
   decision.mode === 'written' ? { value: decision.text, ...(decision.approved && { approved: true }) } : undefined
 
+/** Os itens `language:` vigentes, na ordem do pacote. */
+const languageItems = (rules: Rules) => [...rules.items.values()].filter((item): item is Resolved<LanguageItem> => isKind(item, 'language'))
+
+const languageOption = (item: Resolved<LanguageItem>): EntityOption => ({
+  id: item.id,
+  name: item.name,
+  provenance: item.provenance,
+  mechanics: [],
+  ...(item.typed && { typed: true }),
+})
+
 const isNamedLanguage = (value: DecisionValue | undefined): value is NamedLanguage => typeof value === 'object' && 'language' in value
 
 /**
@@ -976,6 +1089,7 @@ const isNamedLanguage = (value: DecisionValue | undefined): value is NamedLangua
  * - Com `speak`, todos os idiomas; com um `typed` ativo, a filha `name` (D7), válida com a decisão `written`.
  * - Sem `speak`, a leitura: os idiomas com nome. Um `typed` se lê pelo nome com que foi falado (`NamedLanguage`), e a vaga
  *   não abre a filha `name`.
+ * As opções da leitura que dependem do que se fala, e as marcas, vêm da segunda passada (`withPossessions`).
  */
 function languageSlots(
   rules: Rules,
@@ -983,16 +1097,9 @@ function languageSlots(
   character: CharacterDocument,
   checked: Checked,
 ): SlotView[] {
-  const items = [...rules.items.values()].filter((item): item is Resolved<LanguageItem> => isKind(item, 'language'))
+  const items = languageItems(rules)
   const speaks = base.abilities.includes('speak')
-  const offered = speaks ? items : items.filter((item) => !item.typed)
-  const options: EntityOption[] = offered.map((item) => ({
-    id: item.id,
-    name: item.name,
-    provenance: item.provenance,
-    mechanics: [],
-    ...(item.typed && { typed: true as const }),
-  }))
+  const options = items.filter((item) => speaks || !item.typed).map(languageOption)
   const active = activeOf(character, base.key, checked, (decision): { value: string; named?: string } | undefined => {
     const value = chosenValue(decision)
     if (typeof value === 'string') return options.some((option) => option.id === value) ? { value } : undefined
@@ -1147,10 +1254,7 @@ function summarize(
   })
 
   // Os da ancestralidade, depois os de resultado e de troca, cada um com o que a vaga dá (FR-STEP-020; D8; FEAT-032 §3.2).
-  const languages = joinLanguages([
-    ...Object.entries(ancestry?.languages ?? {}).map(([id, abilities]) => ({ id, name: nameOf(id), abilities, origin: origin! })),
-    ...granted.languages,
-  ])
+  const languages = joinLanguages(languagesHeld(rules, ancestry, granted))
   const talents = (ancestry?.talents ?? []).map((id) => ({ id, name: nameOf(id), page: rules.items.get(id)?.provenance.page ?? 0 }))
   return { attributes, characteristics, gained: { languages, professions: granted.professions, talents } }
 }

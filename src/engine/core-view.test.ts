@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Book, CharacterDocument } from '../content'
 import core from '../../packs/sotdl.core.json'
 import { withProfessionSlots } from '../../test-support/profession-slots'
-import { ancestryDetail, evaluate, preview, resolve } from '.'
+import { ancestryDetail, countsAsOpen, evaluate, impact, preview, resolve } from '.'
 
 // O pacote oficial real (validado pelo schema em src/content/core-pack.test.ts), com os valores da §4.
 const rules = resolve([core as unknown as Book], ['sotdl.core'])
@@ -745,5 +745,230 @@ describe('profession slots with the core pack (FEAT-032)', () => {
     // Só a vaga com `trade` aceita a troca: nem a tabela do tipo nem uma da Story.
     const elsewhere = see(dwarf('2', { [P1]: entry('3'), [`${P1}=3/profession`]: traded('speak'), [BACKGROUND]: traded('speak') }))
     expect([slotAt(elsewhere, `${P1}=3/profession`)?.decided, slotAt(elsewhere, BACKGROUND)?.decided]).toEqual([false, false])
+  })
+
+  // T4: a leitura, "already yours" por habilidade e a vaga sem opção.
+  const CHILD = (root: string, type: number) => `${root}=${type}/profession`
+  /** Uma profissão inteira: o tipo, a entrada e, se a tabela não traz o nome, o digitado. */
+  const profession = (root: string, type: number, entryKey: string, name?: string): Decisions => ({
+    [root]: entry(String(type)),
+    [CHILD(root, type)]: entry(entryKey),
+    ...(name !== undefined && { [`${CHILD(root, type)}=${entryKey}/name`]: named(name) }),
+  })
+  const ACADEMIC = (root: string) => `${root}=1/language`
+  const languageAt = (view: View, key: string) => {
+    const slot = slotAt(view, key)
+    if (slot?.kind !== 'choose-entity') throw new Error(`no language slot at ${key}`)
+    return slot
+  }
+  const optionsAt = (view: View, key: string) => languageAt(view, key).options
+  const ownedAt = (view: View, key: string) => optionsAt(view, key).flatMap((option) => (option.owned ? [option.name] : []))
+  const freeAt = (view: View, key: string) => optionsAt(view, key).flatMap((option) => (option.owned || option.ineligible ? [] : [option.name]))
+  const languageLine = (view: View, name: string) => view.summary.gained.languages.find((language) => language.name === name)
+  const SPEAK_13 = `${BACKGROUND}=13/language`
+  const SECRET_13 = `${SPEAK_13}=secret-language/name`
+
+  it('FR-DEC-010, FR-DEC-011: Academic and Religious 1–2, 3–4, 9–10 and 11–12 open read and write, which counts; Artist opens it as optional, which does not (AC-7; D4 of FEAT-012)', () => {
+    const readAndWrite = { kind: 'choose-entity', of: 'language', stepId: STEP, label: 'Profession 1', grant: 'language', abilities: ['read', 'write'], decided: false }
+    const academic = see(person('dwarf', profession(P1, 1, '8', 'Bell-counter')))
+    expect(slotAt(academic, ACADEMIC(P1))).toMatchObject({ ...readAndWrite, source: TYPES, from: { table: TYPES, entry: '1' } })
+    expect(openKeys(academic)).toContain(ACADEMIC(P1))
+    expect(stepAt(academic, STEP)).toMatchObject({ decided: 3, open: 2, total: 5 })
+
+    const literate = ['1-2', '3-4', '9-10', '11-12']
+    for (const key of ['1-2', '3-4', '5', '6', '7-8', '9-10', '11-12', '13', '14-16', '17-18', '19-20']) {
+      const view = see(person('dwarf', profession(P1, 5, key, 'Bell-counter')))
+      const slot = `${CHILD(P1, 5)}=${key}/language`
+      expect([key, openKeys(view).includes(slot)]).toEqual([key, literate.includes(key)])
+      if (literate.includes(key)) expect(slotAt(view, slot)).toMatchObject({ ...readAndWrite, source: { id: 'table:religious-professions' } })
+      else expect(slotAt(view, slot)).toBeUndefined()
+    }
+
+    const artist = see(person('dwarf', profession(P1, 2, '4', 'Fog-seller')))
+    const ARTIST = `${CHILD(P1, 2)}=4/language`
+    expect(slotAt(artist, ARTIST)).toMatchObject({ ...readAndWrite, optional: true, source: COMMON })
+    expect(openKeys(artist)).not.toContain(ARTIST)
+    expect(stepAt(artist, STEP)).toMatchObject({ decided: 3, open: 1, total: 4 })
+  })
+
+  it('FR-DEC-010, FR-DEC-013: the reading offers the spoken languages, the others as not spoken, and a spoken Secret Language by its name, only once named (AC-7)', () => {
+    const decisions = { ...profession(P1, 1, '8', 'Bell-counter'), [SPEAK_13]: picked('secret-language') }
+    const unnamed = see(dwarf('13', decisions))
+    const rows = (view: View) => optionsAt(view, ACADEMIC(P1)).map((option) => [option.name, option.owned ?? false, option.ineligible ?? false])
+    const untyped = [
+      ['Common Tongue', false, false],
+      ['Dark Speech', false, 'not-spoken'],
+      ['Dwarfish', true, false],
+      ['Elvish', false, 'not-spoken'],
+      ['High Archaic', false, 'not-spoken'],
+      ['Trollish', false, 'not-spoken'],
+    ]
+    expect(rows(unnamed)).toEqual(untyped)
+
+    const view = see(dwarf('13', { ...decisions, [SECRET_13]: named("Thieves' Hand") }))
+    expect(rows(view)).toEqual([...untyped, ["Thieves' Hand", false, false]])
+    expect(optionsAt(view, ACADEMIC(P1)).at(-1)).toMatchObject({
+      id: 'language:secret-language',
+      typed: true,
+      named: { language: 'language:secret-language', name: "Thieves' Hand" },
+      provenance: { page: 10 },
+    })
+    // Lido, é uma linha só com o falado, sem abrir outra vaga de nome.
+    const read = see(dwarf('13', {
+      ...decisions,
+      [SECRET_13]: named("Thieves' Hand"),
+      [ACADEMIC(P1)]: { mode: 'chosen', value: { language: 'language:secret-language', name: "Thieves' Hand" } },
+    }))
+    expect(slotAt(read, ACADEMIC(P1))).toMatchObject({ decided: true, value: 'language:secret-language', named: "Thieves' Hand" })
+    expect(read.slots.some((slot) => slot.key.startsWith(`${ACADEMIC(P1)}=`))).toBe(false)
+    expect(languageLine(read, "Thieves' Hand")).toMatchObject({ typed: true, abilities: ['speak', 'read', 'write'], origins: [{ abilities: ['speak'] }, { abilities: ['read', 'write'] }] })
+  })
+
+  it('FR-STEP-020: with Common Tongue read and written by the Academic, the list shows it with the three abilities and the two origins (AC-7)', () => {
+    const view = see(person('dwarf', { ...profession(P1, 1, '8', 'Bell-counter'), [ACADEMIC(P1)]: picked('common-tongue') }))
+    expect(languageLine(view, 'Common Tongue')).toEqual({
+      id: 'language:common-tongue',
+      name: 'Common Tongue',
+      abilities: ['speak', 'read', 'write'],
+      origins: [
+        { abilities: ['speak'], origin: { kind: 'ancestry', id: 'ancestry:dwarf', name: 'Dwarf' } },
+        { abilities: ['read', 'write'], origin: { kind: 'table', key: P1, stepId: STEP, table: TYPES, entry: '1', slot: ACADEMIC(P1) } },
+      ],
+    })
+  })
+
+  it('FR-DEC-013: "already yours" goes by ability: to speak marks Common Tongue and Dwarfish; to read, and to read and write, only Dwarfish; the slot itself does not count (AC-8)', () => {
+    const SPEAK = `${P1}=speak/language`
+    const READ = `${P1}=read/language`
+    expect(ownedAt(see(person('dwarf', { [P1]: traded('speak') })), SPEAK)).toEqual(['Common Tongue', 'Dwarfish'])
+    expect(ownedAt(see(person('dwarf', { [P1]: traded('read') })), READ)).toEqual(['Dwarfish'])
+    expect(ownedAt(see(person('dwarf', { [P1]: entry('1') })), ACADEMIC(P1))).toEqual(['Dwarfish'])
+
+    // Common Tongue só lido pela troca: noutra vaga, ler o marca, e ler e escrever, não.
+    const reading = { [P1]: traded('read'), [READ]: picked('common-tongue') }
+    const both = see(person('dwarf', { ...reading, [P2]: traded('read') }))
+    expect(ownedAt(both, `${P2}=read/language`)).toEqual(['Common Tongue', 'Dwarfish'])
+    expect(ownedAt(both, READ)).toEqual(['Dwarfish'])
+    expect(ownedAt(see(person('dwarf', { ...reading, [P2]: entry('1') })), ACADEMIC(P2))).toEqual(['Dwarfish'])
+  })
+
+  it('FR-DEC-013: a spoken Secret Language is never "already yours" to speak, and is one language to read (AC-8; D14)', () => {
+    const spoken = { [SPEAK_13]: picked('secret-language'), [SECRET_13]: named("Thieves' Hand") }
+    const speak = see(dwarf('13', { ...spoken, [P1]: traded('speak') }))
+    expect(optionsAt(speak, `${P1}=speak/language`).find((option) => option.name === 'Secret Language')).not.toHaveProperty('owned')
+    const read = { mode: 'chosen' as const, value: { language: 'language:secret-language', name: "Thieves' Hand" } }
+    const view = see(dwarf('13', { ...spoken, [P1]: traded('read'), [`${P1}=read/language`]: read, [P2]: traded('read') }))
+    expect(ownedAt(view, `${P2}=read/language`)).toEqual(['Dwarfish', "Thieves' Hand"])
+  })
+
+  /** As duas profissões no tipo 1, nomeadas, com Common Tongue lido e escrito pela primeira. */
+  const bothAcademic = { ...profession(P1, 1, '8', 'Bell-counter'), ...profession(P2, 1, '9', 'Fog-seller'), [ACADEMIC(P1)]: picked('common-tongue') }
+
+  it('FR-DEC-011: with no option left, the language slot is unavailable and nothing is open; the trade with no option is marked too (AC-9; D6)', () => {
+    const view = see(dwarf('2', bothAcademic))
+    expect(languageAt(view, ACADEMIC(P2))).toMatchObject({ decided: false, unavailable: true })
+    expect(freeAt(view, ACADEMIC(P2))).toEqual([])
+    expect(view.openDecisions).toEqual([])
+    expect(stepAt(view, STEP)).toMatchObject({ status: 'done', decided: 7, open: 0, total: 7 })
+    expect(view.steps.find((step) => step.id === 'step:story')).toMatchObject({ status: 'done' })
+    expect(countsAsOpen(languageAt(view, ACADEMIC(P2)))).toBe(false)
+
+    const trades = (key: string) => {
+      const slot = slotAt(view, key)
+      return slot?.kind === 'table' ? slot.table.trade?.map((trade) => [trade.id, trade.unavailable ?? false]) : undefined
+    }
+    // Trocar a segunda por ler não teria o que ler; trocar a primeira devolve o Common Tongue que ela mesma dá.
+    expect(trades(P2)).toEqual([['speak', false], ['read', true]])
+    expect(trades(P1)).toEqual([['speak', false], ['read', false]])
+  })
+
+  it('FR-CHG-002, FR-CHG-012: Background 2 → 13 with Elvish brings the second slot back to the open decisions, with nothing reopened and no dialog (AC-9)', () => {
+    const before = dwarf('2', bothAcademic)
+    const after = dwarf('13', { ...bothAcademic, [SPEAK_13]: picked('elvish') })
+    const result = impact(withSlots, before, after, BACKGROUND)
+    expect(openKeys(result.before)).toEqual([])
+    expect(openKeys(result.after)).toEqual([ACADEMIC(P2)])
+    expect(result.reopened).toEqual([])
+    expect(result.needsDialog).toBe(false)
+    expect(freeAt(result.after, ACADEMIC(P2))).toEqual(['Elvish'])
+  })
+
+  it('FR-CHG-012: a decided reading whose language leaves the pack is still reopened; a decision in a slot with every option owned stays valid (AC-9)', () => {
+    const pack = withProfessionSlots(core)
+    const items = pack.components[0].items as { id: string }[]
+    items.splice(items.findIndex((item) => item.id === 'language:trollish'), 1)
+    const without = resolve([pack as unknown as Book], [CORE])
+    const document = dwarf('2', { ...profession(P1, 1, '8', 'Bell-counter'), [ACADEMIC(P1)]: picked('trollish') })
+    const result = impact(withSlots, document, document, null, without)
+    expect(result.reopened).toEqual([ACADEMIC(P1)])
+    expect(openKeys(result.after)).toContain(ACADEMIC(P1))
+
+    const twice = see(dwarf('2', { ...bothAcademic, [ACADEMIC(P2)]: picked('common-tongue') }))
+    expect(freeAt(twice, ACADEMIC(P2))).toEqual([])
+    expect(languageAt(twice, ACADEMIC(P2))).toMatchObject({ decided: true, value: 'language:common-tongue' })
+    expect(languageAt(twice, ACADEMIC(P2)).unavailable).toBeUndefined()
+    expect(twice.setAside).toEqual([])
+  })
+
+  it('FR-CHG-002: the reading stays valid when the spoken language goes: Elvish stays read and written, marked as not spoken (AC-10; D5)', () => {
+    const reading = { ...profession(P1, 1, '8', 'Bell-counter'), [ACADEMIC(P1)]: picked('elvish') }
+    const spoken = { ...reading, [SPEAK_13]: picked('elvish') }
+    expect(freeAt(see(dwarf('13', spoken)), ACADEMIC(P1))).toContain('Elvish')
+
+    const view = see(dwarf('2', spoken))
+    expect(slotAt(view, ACADEMIC(P1))).toMatchObject({ decided: true, value: 'language:elvish' })
+    expect(view.setAside.map((item) => item.key)).toEqual([SPEAK_13])
+    expect(languageLine(view, 'Elvish')?.abilities).toEqual(['read', 'write'])
+    expect(optionsAt(view, ACADEMIC(P1)).find((option) => option.name === 'Elvish')).toMatchObject({ ineligible: 'not-spoken' })
+  })
+
+  it('FR-CHG-002: the same with a Secret Language, kept at the end of the options by the recorded name (AC-10; D5)', () => {
+    const decisions = {
+      ...profession(P1, 1, '8', 'Bell-counter'),
+      [SPEAK_13]: picked('secret-language'),
+      [SECRET_13]: named("Thieves' Hand"),
+      [ACADEMIC(P1)]: { mode: 'chosen' as const, value: { language: 'language:secret-language', name: "Thieves' Hand" } },
+    }
+    const view = see(dwarf('2', decisions))
+    expect(languageAt(view, ACADEMIC(P1))).toMatchObject({ decided: true, value: 'language:secret-language', named: "Thieves' Hand" })
+    expect(view.setAside.map((item) => item.key)).toEqual([SPEAK_13, SECRET_13])
+    expect(languageLine(view, "Thieves' Hand")).toMatchObject({ typed: true, abilities: ['read', 'write'] })
+    const named13 = { name: "Thieves' Hand", typed: true, named: { language: 'language:secret-language', name: "Thieves' Hand" } }
+    expect(optionsAt(view, ACADEMIC(P1))).toHaveLength(7)
+    expect(optionsAt(view, ACADEMIC(P1)).at(-1)).toMatchObject({ ...named13, ineligible: 'not-spoken' })
+    // Falado, é a opção de sempre, uma vez só.
+    const kept = optionsAt(see(dwarf('13', decisions)), ACADEMIC(P1))
+    expect(kept).toHaveLength(7)
+    expect(kept.at(-1)).toMatchObject(named13)
+    expect(kept.at(-1)?.ineligible).toBeUndefined()
+  })
+
+  /** As entradas "already yours" das tabelas ligadas de uma raiz: "Criminal Professions 7". */
+  const ownedLinks = (view: View, root: string) => {
+    const slot = slotAt(view, root)
+    if (slot?.kind !== 'table') throw new Error(`no table slot at ${root}`)
+    return slot.table.entries.flatMap((type) => [
+      ...(type.owned ? [`type ${type.key}`] : []),
+      ...type.grants.flatMap((grant) => (grant.kind === 'table' ? grant.table.entries.flatMap((item) => (item.owned ? [`${grant.table.name} ${item.key}`] : [])) : [])),
+    ])
+  }
+
+  it('FR-DEC-013: Criminal 7 on Profession 1 is "already yours" on Profession 2 only, in the linked table and in the slot of the type; the types never are (AC-11)', () => {
+    const view = see(person('dwarf', { ...profession(P1, 3, '7'), [P2]: entry('3') }))
+    expect(ownedLinks(view, P2)).toEqual(['Criminal Professions 7'])
+    expect(ownedLinks(view, P1)).toEqual([])
+    const owned = (key: string) => {
+      const slot = slotAt(view, key)
+      return slot?.kind === 'table' ? slot.table.entries.flatMap((item) => (item.owned ? [item.key] : [])) : undefined
+    }
+    expect([owned(CHILD(P2, 3)), owned(CHILD(P1, 3))]).toEqual([['7'], []])
+  })
+
+  it('FR-DEC-013: the six entries that ask for a specialty are never "already yours", from the Story or from the other slot (AC-11; D4)', () => {
+    for (const key of ['3', '4', '9', '13', '14', '16']) {
+      expect(ownedLinks(see(dwarf('12', profession(P1, 2, key, 'Lamp-mender'))), P2)).toEqual([])
+    }
+    // Uma entrada da mesma tabela que não pede especialidade fica marcada.
+    expect(ownedLinks(see(dwarf('12', profession(P1, 2, '5', 'Lamp-mender'))), P2)).toEqual(['Common Professions 5'])
   })
 })
