@@ -78,6 +78,19 @@ export const isTablesStep = (step: Pick<StepView, 'id'>, slots: SlotView[]) =>
   !slots.some((slot) => slot.stepId === step.id && slot.source === null) &&
   slots.some((slot) => slot.stepId === step.id && slot.kind === 'table')
 
+/** A etapa tem vaga `table`, raiz ou concedida: o contador diz "decided", porque rolar não é escolher (FEAT-032, Contadores). */
+export const hasTables = (step: Pick<StepView, 'id'>, slots: SlotView[]) => slots.some((slot) => slot.stepId === step.id && slot.kind === 'table')
+
+/** A etapa tem vaga raiz `table` (FEAT-032 §3.2): os cartões das vagas e a linha de regra própria. */
+export const hasRootTable = (step: Pick<StepView, 'id'>, slots: SlotView[]) =>
+  slots.some((slot) => slot.stepId === step.id && slot.kind === 'table' && slot.source === null)
+
+/** Linha de regra própria da etapa com vaga raiz `table`; sem ela, a de `STEP_TEXT` (ui-design da FEAT-032, Cabeçalho). */
+const ROOT_TABLE_RULE: Record<string, string> = {
+  'step:professions-languages':
+    'You start with two professions. Choose each one, roll for it, or trade it for a language. The rest comes from your ancestry and your story.',
+}
+
 /** Pendências de uma etapa, pela regra do motor: a vaga opcional e a sem opção nunca são pendência (FEAT-008 D2; FEAT-032 D6). */
 export const pendingIn = (step: Pick<StepView, 'id'>, slots: SlotView[]) =>
   slots.filter((slot) => slot.stepId === step.id && countsAsOpen(slot))
@@ -94,7 +107,8 @@ export function stepQuestion(step: StepView, slots: SlotView[]): string {
 }
 
 export function stepRule(step: StepView, slots: SlotView[]): string | null {
-  return ownText(step, slots)?.rule ?? (step.page === undefined ? null : 'The rules for this step are in your book.')
+  const rootRule = hasRootTable(step, slots) ? ROOT_TABLE_RULE[step.id] : undefined
+  return rootRule ?? ownText(step, slots)?.rule ?? (step.page === undefined ? null : 'The rules for this step are in your book.')
 }
 
 /** Motivo de bloqueio pela etapa que falta (FR-FLOW-005). */
@@ -247,6 +261,31 @@ export const NAME_REFUSAL = {
 /** A origem de um resultado: "{tabela} {faixa}" ("Dwarf Background 13"; ui-design da FEAT-012, Decisões entre telas). */
 export const resultOrigin = (from: ResultRef) => `${from.table.name} ${rangeText(from.entry)}`
 
+// ui-design da FEAT-032, Textos (SCR-WEB-010): o cartão da vaga e o nome de profissão.
+
+export const PROFESSION_TEXT = {
+  /** Linha do regime própria da vaga raiz (Cartão da vaga, item 3): a p.23 deixa escolher ou rolar. */
+  regime: 'The book lets you choose any profession, or roll for one.',
+  trade: 'Trade for a language',
+  chooseType: 'Choose a type.',
+  rolledOwned: 'Already yours from another result. It still counts.',
+  approval: 'Renamed with GM approval',
+  approvalHelp: 'Check this if it replaces the name in the book.',
+  printed: 'The name that comes with this entry. You can use your own instead.',
+} as const
+
+/** O rótulo da grade das entradas do tipo aberto: "Choose a result from Criminal Professions." (slot-choose). */
+export const chooseFrom = (table: string) => `Choose a result from ${table}.`
+
+/** "{Reroll|Roll} d20 keeps {Tabela}." (slot-rolled): o que a rolagem só da tabela do tipo mantém. */
+export const keepsText = (action: string, table: string) => `${action} keeps ${table}.`
+
+/** Ajuda do nome de profissão: sem nome no pacote, de onde ele vem; com nome no pacote, o que ele troca (Textos, Nome). */
+export const professionNameHelp = (from: ResultRef | undefined, printed: string | undefined) =>
+  printed !== undefined
+    ? `Type the name to use instead of ${printed}. Up to 100 characters.`
+    : `Look up ${from ? resultOrigin(from) : 'this entry'} in your book and type its name, or agree on one with your GM. Up to 100 characters.`
+
 /**
  * Chip de uma concessão da entrada (grant-chips): o idioma pela vaga filha, na visão dada ("Language +1 (choose)",
  * "Language +1 (Elvish)"; num idioma de nome digitado, o nome do idioma), e a profissão pelo nome.
@@ -314,16 +353,28 @@ export function languagePills(view: Pick<CharacterView, 'openDecisions' | 'steps
   })
 }
 
+/**
+ * Título da vaga de idioma pelo que ela dá (ui-design da FEAT-032, open-decision-labels-professions): falar, "Extra
+ * language"; só ler, "Language to read"; ler e escrever, "Language to read and write".
+ */
+function languageTitle(abilities: OpenDecision['abilities']): string {
+  if (!abilities || abilities.includes('speak')) return 'Extra language'
+  return abilities.includes('write') ? 'Language to read and write' : 'Language to read'
+}
+
 /** Título de uma pendência pelo `kind` da vaga. */
 export function decisionTitle(
-  decision: Pick<OpenDecision, 'kind' | 'target' | 'table' | 'dice' | 'of' | 'entity' | 'from'>,
+  decision: Pick<OpenDecision, 'kind' | 'target' | 'table' | 'dice' | 'of' | 'entity' | 'from'> &
+    Partial<Pick<OpenDecision, 'label' | 'source' | 'abilities'>>,
   nameOf: (id: string) => string,
 ): string {
   switch (decision.kind) {
-    // ui-design da FEAT-012, open-decision-labels: "Extra language" e "{Idioma} name".
+    // ui-design da FEAT-012, open-decision-labels: "Extra language" e "{Idioma} name"; da FEAT-032, pelo que o idioma dá.
     case 'choose-entity':
-      return decision.of === 'language' ? 'Extra language' : 'Ancestry'
+      return decision.of === 'language' ? languageTitle(decision.abilities) : 'Ancestry'
     case 'name':
+      // O nome de profissão (FEAT-032): "{label} name" ("Profession 1 name"); sem `label`, "Profession name".
+      if (decision.of === 'profession') return decision.label === undefined ? 'Profession name' : `${decision.label} name`
       return `${decision.entity?.name ?? 'Language'} name`
     case 'choose-value':
       return decision.target ? nameOf(decision.target) : 'Choice'
@@ -333,8 +384,9 @@ export function decisionTitle(
       return 'Extra language or profession'
     case 'attribute-shift':
       return 'Score adjustment'
-    // ui-design da FEAT-009, rótulos de pendência: "Dwarf Age", "Insanity 1d6".
+    // ui-design da FEAT-009, rótulos de pendência: "Dwarf Age", "Insanity 1d6". A vaga raiz `table` (FEAT-032), pelo `label`.
     case 'table':
+      if (decision.source === null && decision.label !== undefined) return decision.label
       return decision.table?.name ?? 'Table'
     case 'roll-effect':
       return [decision.target && nameOf(decision.target), decision.dice && effectDice(decision.dice)].filter(Boolean).join(' ')
@@ -347,6 +399,11 @@ export function decisionTitle(
  */
 export function decisionWhere(decision: OpenDecision, steps: StepView[]): string {
   const step = steps.find((candidate) => candidate.id === decision.stepId)?.name ?? ''
+  // Com `label` (FEAT-032, open-decision-labels-professions), é ele, salvo na raiz, que já o tem no título, e no nome de
+  // profissão, que mostra o `from`.
+  if (decision.label !== undefined && !(decision.kind === 'name' && decision.of === 'profession')) {
+    return decision.source === null ? step : `${step} · ${decision.label}`
+  }
   if (decision.from) return `${step} · ${resultOrigin(decision.from)}`
   return decision.source ? `${step} · ${decision.source.name}` : step
 }

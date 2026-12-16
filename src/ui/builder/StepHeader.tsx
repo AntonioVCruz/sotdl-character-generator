@@ -1,6 +1,6 @@
 import type { Ref } from 'react'
 import type { Rules, SlotView, StepView } from '../../engine'
-import { isTablesStep, REGIME_LABEL, stepQuestion, stepRule } from './copy'
+import { hasTables, REGIME_LABEL, stepQuestion, stepRule } from './copy'
 import { PillCounter } from '../parts'
 import { SourceBadge } from './parts'
 
@@ -19,8 +19,9 @@ export function StepHeader({ step, steps, slots, rules, elsewhere = [], titleRef
   const provenance = rules.items.get(step.id)?.provenance
   // O ajuste não usado não ganha pílula: ele não é pendência (D2 da FEAT-008).
   const adjusted = slots.some((slot) => slot.stepId === step.id && slot.kind === 'attribute-shift' && slot.decided)
-  // Numa etapa de tabelas, rolar não é escolher: "{d} of {t} decided" (ui-design da FEAT-009, Cabeçalho da etapa).
-  const counter = isTablesStep(step, slots) ? `${step.decided} of ${step.total} decided` : `Chosen ${step.decided} of ${step.total}`
+  // Numa etapa com vaga `table`, rolar não é escolher: "{d} of {t} decided" (ui-design da FEAT-009, Cabeçalho da etapa;
+  // da FEAT-032, Contadores, também com a vaga raiz `table`).
+  const counter = hasTables(step, slots) ? `${step.decided} of ${step.total} decided` : `Chosen ${step.decided} of ${step.total}`
   return (
     <div className="step-header">
       <p className="typography-eyebrow step-header__eyebrow">

@@ -241,7 +241,7 @@ function BuilderReady({ session, snapshot, route }: {
             <TablesStep session={session} snapshot={snapshot} step={current} nameOf={nameOf} />
           ) : current.fields?.length ? (
             // Pelos campos da ficha que a etapa reúne (FEAT-012 D12; ADR-003 §6), nunca pelo id nem pelo nome dela.
-            <FieldsStep id={id} view={view} step={current} nameOf={nameOf} />
+            <FieldsStep session={session} snapshot={snapshot} step={current} nameOf={nameOf} />
           ) : (
             <FallbackStep step={current} slots={view.slots} nameOf={nameOf} />
           )}

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, CircleAlert, Dices } from 'lucide-react'
 import { Button, FieldError, Input, Label, Radio, RadioGroup, Text, TextArea, TextField } from 'react-aria-components'
-import type { CharacterSession, DecideResult, Snapshot } from '../../app'
+import type { CharacterSession, Snapshot } from '../../app'
 import { parentKey, rollAllKeys, toOpenDecision, type DiceResult, type SlotView, type StepView, type TableResult } from '../../engine'
 import {
   ALREADY_YOURS,
@@ -37,6 +37,7 @@ import {
   WRITE_TEXT,
 } from './copy'
 import { PendingList } from './FallbackStep'
+import { nameFieldId, resultId, useActions, useClickMark, useNameEditing, type Actions, type NameRefusal } from './hooks'
 import { SourceBadge } from './parts'
 
 type Ready = Extract<Snapshot, { status: 'ready' }>
@@ -46,26 +47,12 @@ type EffectSlot = Extract<SlotView, { kind: 'roll-effect' }>
 /** A vaga de idioma concedida pela entrada vigente (FEAT-012 D6) e a vaga do nome do idioma `typed` (D7). */
 type LanguageSlot = Extract<SlotView, { kind: 'choose-entity' }>
 type NameSlot = Extract<SlotView, { kind: 'name' }>
-/** As recusas do `write` que o campo do nome mostra (ui-design da FEAT-012, name-refused). */
-type NameRefusal = keyof typeof NAME_REFUSAL
 type Range = [number, number]
 /** Os segmentos do `roll-card`: Enter result fica na linha de ações (FEAT-009). */
 type Mode = 'roll' | 'choose' | 'write'
 
 /** O limite do texto escrito, imposto no campo (FEAT-010 D3): a recusa `invalid-value` do comando é só defesa. */
 const WRITE_LIMIT = 2000
-
-/**
- * Ações da pessoa nesta etapa (DEF-006): cada clique ou edição ganha um número. A continuação depois do `await` de um
- * comando só mostra uma recusa se nenhuma ação veio depois daquele clique.
- */
-interface Actions {
-  next: () => number
-  isLatest: (action: number) => boolean
-}
-
-/** Id da coluna de resultado de uma vaga, destino do foco depois de Roll e "Use this result" (ui-design, rolled). */
-const resultId = (key: string) => `${slotElementId(key)}-result`
 
 /**
  * Corpo de uma etapa de tabelas (SCR-WEB-009; ui-design da FEAT-009): um `roll-card` por vaga `table`, na ordem das
@@ -79,8 +66,7 @@ export function TablesStep({ session, snapshot, step, nameOf }: {
 }) {
   const { view } = snapshot
   const decisions = snapshot.document.decisions
-  const count = useRef(0)
-  const actions = useMemo<Actions>(() => ({ next: () => ++count.current, isLatest: (action) => count.current === action }), [])
+  const actions = useActions()
   const tables = view.slots.filter((slot): slot is TableSlot => slot.stepId === step.id && slot.kind === 'table')
   // As pendências fora dos cartões: nem as tabelas nem o que descende de uma tabela mostrada num cartão (o efeito com
   // dado, a vaga de idioma e a do nome, que o cartão mostra; ui-design da FEAT-012, SCR-WEB-009).
@@ -220,34 +206,13 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
     toChange.current = false
     changeButton.current?.focus()
   }, [editing])
-  // Foco depois de Roll, Reroll e "Use this result": a marca é posta no clique, com o `logged` da vaga naquele momento, e
-  // consumida quando o snapshot mostra outro `logged` em `decisions[key]`, antes da gravação (ui-design da FEAT-011,
-  // mode-switch; D11 da FEAT-007; DEF-008). Não pela vaga decidida: um Reroll pode repetir as faces, e o Keep da
-  // rerrolagem só muda o contador. O fim da gravação não move o foco.
-  // O destino é a coluna de resultado da vaga, salvo `focus`: o "Undo name" leva ao campo do nome (ui-design da FEAT-012,
-  // Destinos de foco). "Use this name" leva ao bloco do nome, que tem o id da coluna de resultado da vaga do nome.
-  const mark = useRef<{ key: string; action: number; logged: number | undefined; focus?: string } | null>(null)
-  useEffect(() => {
-    const target = mark.current
-    if (!target || decisions[target.key]?.logged === target.logged) return
-    mark.current = null
-    const frame = requestAnimationFrame(() => document.getElementById(target.focus ?? resultId(target.key))?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [decisions])
-  const marked = (key: string, action: number) => (mark.current = { key, action, logged: decisions[key]?.logged })
+  // Foco depois de Roll, Reroll e "Use this result", pela marca do clique (`useClickMark`). O destino é a coluna de
+  // resultado da vaga, salvo `focus`: o "Undo name" leva ao campo do nome (ui-design da FEAT-012, Destinos de foco). "Use
+  // this name" leva ao bloco do nome, que tem o id da coluna de resultado da vaga do nome.
+  const { marked, refusal } = useClickMark(decisions)
 
   function act() {
     return actions.next()
-  }
-
-  /**
-   * A recusa de um comando (nunca `save-failed`: o resultado já está na tela); desfaz a marca deste clique. A
-   * `needs-confirmation` conta como recusa: nada foi aplicado, e o diálogo da moldura cuida do foco (ui-design da FEAT-011).
-   */
-  function refusal(outcome: DecideResult, action: number) {
-    if (outcome.ok || outcome.reason === 'save-failed') return null
-    if (mark.current?.action === action) mark.current = null
-    return outcome
   }
 
   async function roll(key: string) {
@@ -285,7 +250,7 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
   /** "Undo name" (name-undone): a marca leva o foco ao campo vazio quando o `logged` da vaga muda (fica sem decisão). */
   async function undoName(key: string) {
     const action = act()
-    mark.current = { key, action, logged: decisions[key]?.logged, focus: nameFieldId(key) }
+    marked(key, action, nameFieldId(key))
     refusal(await session.clear(key), action)
   }
 
@@ -520,8 +485,6 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
   )
 }
 
-/** O campo do nome de um idioma, destino do foco depois do "Undo name" (ui-design da FEAT-012, name-undone). */
-const nameFieldId = (key: string) => `${slotElementId(key)}-field`
 
 /**
  * A subdecisão de idioma (ui-design da FEAT-012, language-open e language-decided): a pergunta, a grade de entidades com
@@ -604,30 +567,8 @@ function NameBox({ slot, logged, actions, onName, onUndo }: {
 }) {
   const base = slotElementId(slot.key)
   const title = decisionTitle(toOpenDecision(slot), (id) => id)
-  const [draft, setDraft] = useState('')
-  const [editing, setEditing] = useState<string | null>(null)
-  const namedLogged = slot.decided ? logged : undefined
-  const [namedFor, setNamedFor] = useState(namedLogged)
-  if (namedFor !== namedLogged) {
-    setNamedFor(namedLogged)
-    if (namedLogged !== undefined) {
-      setDraft('')
-      setEditing(null)
-    }
-  }
   // "Cancel" e o mesmo nome fecham o name-again sem comando, com o foco em "Change name".
-  const changeButton = useRef<HTMLButtonElement>(null)
-  const toChange = useRef(false)
-  useEffect(() => {
-    if (editing !== null || !toChange.current) return
-    toChange.current = false
-    changeButton.current?.focus()
-  }, [editing])
-  function closeEditing() {
-    actions.next()
-    toChange.current = true
-    setEditing(null)
-  }
+  const { draft, setDraft, editing, setEditing, closeEditing, changeButton } = useNameEditing(slot.decided ? logged : undefined, '', actions)
 
   return (
     <div id={base} tabIndex={-1} className="name-box">
@@ -684,14 +625,18 @@ function NameBox({ slot, logged, actions, onName, onUndo }: {
  * do erro já está no formulário desde que ele abre (`design.md` §4, "error"; D-ERR; DEF-013): a mensagem aparece nela sem
  * mover o foco, e some na próxima edição. No name-again, abre com o foco no campo e o cursor no fim.
  */
-function NameForm({ id, label, value, onChange, onUse, onCancel, focusOnOpen }: {
+export function NameForm({ id, label, help = NAME_TEXT.help, value, onChange, onUse, onCancel, focusOnOpen, children }: {
   id: string
   label: string
+  /** A ajuda abaixo do campo; a do nome de profissão diz de onde ele vem (ui-design da FEAT-032, profession-name-open). */
+  help?: string
   value: string
   onChange: (value: string) => void
   onUse: (text: string) => Promise<NameRefusal | null>
   onCancel?: () => void
   focusOnOpen: boolean
+  /** Entre o campo e as ações: a marca do mestre do nome de profissão (FEAT-032). */
+  children?: ReactNode
 }) {
   const [refused, setRefused] = useState<NameRefusal | null>(null)
   const field = useRef<HTMLInputElement>(null)
@@ -725,7 +670,7 @@ function NameForm({ id, label, value, onChange, onUse, onCancel, focusOnOpen }: 
         <Label className="typography-label">{label}</Label>
         <Input ref={field} className="text-input typography-body-lg" />
         <Text slot="description" className="typography-meta name-form__help">
-          {value.length >= NAME_LIMIT ? `${NAME_TEXT.help} ${NAME_TEXT.limit}` : NAME_TEXT.help}
+          {value.length >= NAME_LIMIT ? `${help} ${NAME_TEXT.limit}` : help}
         </Text>
         <div aria-live="polite" className="name-form__error">
           <FieldError className="typography-meta field-error">
@@ -734,6 +679,7 @@ function NameForm({ id, label, value, onChange, onUse, onCancel, focusOnOpen }: 
           </FieldError>
         </div>
       </TextField>
+      {children}
       <div className="roll-card__actions name-form__actions">
         <Button type="submit" className="button-primary typography-label">
           {NAME_TEXT.use}
@@ -749,7 +695,7 @@ function NameForm({ id, label, value, onChange, onUse, onCancel, focusOnOpen }: 
 }
 
 /** Caixa de valor (ui-design, Caixa de valor): o total já está no cálculo, então fica fora da árvore de acessibilidade. */
-function ValueBox({ result }: { result: Exclude<TableResult, { mode: 'chosen' | 'written' | 'traded' }> | DiceResult }) {
+export function ValueBox({ result }: { result: Exclude<TableResult, { mode: 'chosen' | 'written' | 'traded' }> | DiceResult }) {
   return (
     <div className="roll-value" aria-hidden="true">
       <span className="typography-stat-lg roll-value__total">{result.total}</span>
@@ -820,15 +766,16 @@ function EffectBox({ slot, logged, onRoll, onEnter, actions }: {
  * FEAT-011, decided-roll e effect-reroll), os botões são secundários, no fim da coluna de resultado, e o formulário fecha
  * quando o snapshot mostra a decisão nova (outro `logged`); no Keep, ele continua aberto, com a soma digitada.
  */
-function DiceActions({ label, decided = false, dice, range, canEnter, logged, onRoll, onEnter, actions, children }: {
+export function DiceActions({ label, decided = false, dice, range, canEnter, logged, onRoll, onEnter, actions, children }: {
   label: string
   decided?: boolean
   dice: string
-  range: Range
+  /** Só com `canEnter`: a vaga sem Enter result (FEAT-032) não tem formulário. */
+  range?: Range
   canEnter: boolean
   logged?: number
   onRoll: () => void
-  onEnter: (sum: number) => Promise<Range | null>
+  onEnter?: (sum: number) => Promise<Range | null>
   actions: Actions
   children?: ReactNode
 }) {
@@ -846,7 +793,7 @@ function DiceActions({ label, decided = false, dice, range, canEnter, logged, on
     enterButton.current?.focus()
   }, [entering])
 
-  if (entering) {
+  if (entering && range && onEnter) {
     return (
       <EnterForm
         dice={dice}

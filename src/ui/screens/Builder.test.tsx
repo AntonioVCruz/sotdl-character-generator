@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCharacterSession, createRulesLoader, type CharacterSession, type Repository } from '../../app'
 import { impact } from '../../engine'
 import corePack from '../../../packs/sotdl.core.json'
+import { withProfessionSlots } from '../../../test-support/profession-slots'
 import { slotElementId } from '../builder/copy'
 import { ImpactDialog } from '../builder/ImpactDialog'
 import { useRoute } from '../router'
@@ -3019,5 +3020,551 @@ describe('Story and Professions & languages: languages granted by a result (FEAT
       expect(field('Languages').compareDocumentPosition(main().querySelector('.fallback-list')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(main().querySelector('.step-header__counters')!.textContent).toBe('Chosen 0 of 11 open')
     })
+  })
+})
+
+// FEAT-032 T7 (SCR-WEB-010; ui-design da FEAT-032): as vagas de profissão com Roll, Choose e o nome. Até a T9, o pacote real
+// ganha as vagas pelo ajudante `withProfessionSlots`, servido pelo `fetch` falso só nestes testes: cada um o põe ao
+// começar, e o `afterEach` volta ao pacote real. Sorteio por sequência fixa (C13); nomes de profissão inventados (P22).
+describe('Professions & languages: profession slots with Roll, Choose and the name (FEAT-032 T7)', () => {
+  const SERVED = '/packs/sotdl.core.json'
+  const WITH_SLOTS = withProfessionSlots(corePack)
+  afterEach(() => {
+    cleanup()
+    files[SERVED] = corePack
+  })
+
+  const CORE = 'sotdl.core'
+  const P1 = 'profession-1'
+  const P2 = 'profession-2'
+  const P1_CRIMINAL = `${P1}=3/profession`
+  const P1_NAME = `${P1_CRIMINAL}=7/name`
+  const P1_COMMON = `${P1}=2/profession`
+  const P1_ARTISAN = `${P1_COMMON}=3/name`
+  const P2_CRIMINAL = `${P2}=3/profession`
+  const TYPES = ['1 Academic Professions', '2 Common Professions', '3 Criminal Professions', '4 Martial Professions', '5 Religious Professions', '6 Wilderness Professions']
+  const RULE = 'You start with two professions. Choose each one, roll for it, or trade it for a language. The rest comes from your ancestry and your story. CORE p.23'
+  const REGIME = 'The book lets you choose any profession, or roll for one. CORE p.23'
+  const NOT_DECIDED = 'Not decided yet. Nothing else waits for it.'
+  const LATER = 'Or decide later: it stays in Open decisions.'
+  const HELP_7 = 'Look up Criminal Professions 7 in your book and type its name, or agree on one with your GM. Up to 100 characters.'
+  const MARK = 'Renamed with GM approval'
+  const MARK_HELP = 'Check this if it replaces the name in the book.'
+  const EMPTY = "Type a name first. Spaces alone don't count."
+
+  /** O personagem com a ancestralidade dada e as decisões dadas, no formato gravado. */
+  function person(decisions: Record<string, unknown> = {}, ancestry = 'ancestry:dwarf') {
+    const document = stored({ ancestry }, [CORE])
+    return { ...document, decisions: { ...document.decisions, ...decisions } }
+  }
+  const chosen = (value: string) => ({ mode: 'chosen', value, book: CORE })
+  const rolled = (entry: string, face: number) => ({ mode: 'rolled', dice: [face], modifier: 0, total: face, entry, rolls: 1, book: CORE })
+  const written = (text: string, approved = false) => ({ mode: 'written', text, ...(approved && { approved: true }) })
+  /** A Profession 1 em Criminal 7: escolhida, ou rolada (d6 = 3, d20 = 7); com o nome, se dado. */
+  const criminal7 = (how: 'chosen' | 'rolled' = 'chosen', name?: string) => ({
+    [P1]: how === 'chosen' ? chosen('3') : rolled('3', 3),
+    [P1_CRIMINAL]: how === 'chosen' ? chosen('7') : rolled('7', 7),
+    ...(name !== undefined && { [P1_NAME]: written(name) }),
+  })
+
+  /** Abre a etapa com as vagas servidas; com `slot`, pelo atalho `?slot=` (FR-FLOW-011). */
+  async function slotsStep(options: Parameters<typeof setup>[0], slot?: string) {
+    files[SERVED] = WITH_SLOTS
+    const result = setup(options)
+    render(<Builder route={{ id: 'c1', step: 'professions-languages', ...(slot !== undefined && { slot }) }} />)
+    await screen.findByRole('region', { name: 'Profession 1' })
+    return result
+  }
+
+  const main = () => screen.getByRole('main')
+  const aside = () => screen.getByRole('complementary', { name: 'Summary' })
+  const region = (n = 1) => screen.getByRole('region', { name: `Profession ${n}` })
+  const segments = (n = 1) => within(region(n)).getByRole('radiogroup', { name: `Profession ${n}` })
+  const segment = (name: string, n = 1) => within(segments(n)).getByRole('radio', { name }) as HTMLInputElement
+  const types = (n = 1) => within(region(n)).getByRole('radiogroup', { name: `Profession ${n} Choose a type.` })
+  const entries = (table: string, n = 1) => within(region(n)).getByRole('radiogroup', { name: `Profession ${n} Choose a result from ${table}.` })
+  const entryRadio = (table: string, name: string, n = 1) => within(entries(table, n)).getByRole('radio', { name }) as HTMLInputElement
+  const button = (name: string, n = 1) => within(region(n)).getByRole('button', { name })
+  const nameField = (n = 1) => within(region(n)).getByRole('textbox', { name: `Profession ${n} name` }) as HTMLInputElement
+  const approval = (n = 1) => within(region(n)).getByRole('checkbox', { name: MARK }) as HTMLInputElement
+  const texts = (scope: Element, selector: string) => [...scope.querySelectorAll(selector)].map((element) => element.textContent)
+  const block = (key: string) => document.getElementById(`${slotElementId(key)}-result`)!
+  const box = (key: string) => document.getElementById(slotElementId(key))!
+  const counters = () => main().querySelector('.step-header__counters')!.textContent
+
+  it('FR-FLOW-009, FR-STEP-016, FR-FLOW-010: the header says "Step 4 of 8 · Choice", the rule for the profession slots and "{d} of {t} decided" in the four cases of the ui-design, with the Human slot left in the fallback list (Contadores)', async () => {
+    await slotsStep({ document: person() })
+    expect(main().querySelector('.step-header__eyebrow')!.textContent).toBe('Step 4 of 8 · Choice')
+    expect(main().querySelector('.step-header__rule')!.textContent).toBe(RULE)
+    expect(counters()).toBe('0 of 2 decided2 open')
+    expect(main().querySelector('.step-header__counters .pill-counter--done')).toBeNull()
+    expect(main().querySelector('.fallback-list')).toBeNull()
+    // As duas vagas em Open decisions, pelo `label`, na etapa (open-decision-labels-professions).
+    for (const n of [1, 2]) expect(within(aside()).getByRole('link', { name: new RegExp(`^Profession ${n}\\s*Professions & languages$`) })).toBeTruthy()
+    cleanup()
+
+    await slotsStep({ document: person(criminal7('rolled')) })
+    expect(counters()).toBe('2 of 4 decided2 open')
+    expect(within(aside()).getByRole('link', { name: /^Profession 1 name\s*Professions & languages · Criminal Professions 7$/ })).toBeTruthy()
+    cleanup()
+
+    await slotsStep({ document: person({ ...criminal7('chosen', 'Bell-counter'), [P2]: chosen('3'), [P2_CRIMINAL]: chosen('8'), [`${P2_CRIMINAL}=8/name`]: written('Fog-seller') }) })
+    expect(counters()).toBe('6 of 6 decided')
+    expect(main().querySelector('.step-header__counters .pill-counter--done')!.textContent).toBe('6 of 6 decided')
+    cleanup()
+
+    await slotsStep({ document: person({}, 'ancestry:human') })
+    expect(counters()).toBe('0 of 3 decided3 open')
+    // A `language-or-profession` do Human fica na lista do fallback, com o texto provisório, no fim da etapa.
+    const fallback = main().querySelector<HTMLElement>('.fallback-list')!
+    expect(items(fallback)).toEqual(["Extra language or professionYou can't make this choice here yet. It stays in Open decisions."])
+    expect(within(main()).getByRole('region', { name: 'Languages' }).compareDocumentPosition(fallback) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('FR-STEP-016, FR-DEC-002, FR-DEC-012 (slot-empty): one card per root slot before the lists, each with its title, "d6 + d20", the three segments, its own regime line, Choose first with the six types and nothing open; Roll shows "Roll d6 + d20" and changing segments calls no command', async () => {
+    const { session } = await slotsStep({ document: person() })
+    const roll = vi.spyOn(session, 'roll')
+    const choose = vi.spyOn(session, 'choose')
+    expect(within(main()).getAllByRole('region').map((element) => within(element).getByRole('heading', { level: 2 }).textContent)).toEqual([
+      'Profession 1',
+      'Profession 2',
+      'Professions',
+      'Languages',
+    ])
+    for (const n of [1, 2]) {
+      const card = region(n)
+      expect(card.tagName).toBe('SECTION')
+      expect(card.id).toBe(slotElementId(`profession-${n}`))
+      expect(card.getAttribute('tabindex')).toBe('-1')
+      expect(card.querySelector('.roll-card__dice')!.textContent).toBe('d6 + d20')
+      expect(card.querySelector('.roll-card__regime')!.textContent).toBe(REGIME)
+      const radios = within(segments(n)).getAllByRole('radio') as HTMLInputElement[]
+      expect(radios.map((radio) => radio.closest('label')!.textContent)).toEqual(['Roll', 'Choose', 'Trade for a language'])
+      expect(radios.map((radio) => radio.checked)).toEqual([false, true, false])
+      expect(radios.every((radio) => radio.closest('label')!.hasAttribute('data-focus-ring'))).toBe(true)
+      expect(segments(n).className).toBe('segmented-control segmented-control--wrap')
+      // Choose: a grade dos tipos, nenhum aberto, sem a grade das entradas.
+      const typeRadios = within(types(n)).getAllByRole('radio') as HTMLInputElement[]
+      expect(typeRadios.map((radio) => radio.closest('label')!.textContent)).toEqual(TYPES)
+      expect(typeRadios.some((radio) => radio.checked || radio.disabled)).toBe(false)
+      expect(within(card).queryByRole('radiogroup', { name: /Choose a result from/ })).toBeNull()
+      expect(within(card).getByText(NOT_DECIDED)).toBeTruthy()
+    }
+    await userEvent.click(segment('Roll'))
+    const rollButton = button('Roll d6 + d20')
+    expect(rollButton.className).toBe('button-primary typography-label')
+    expect(rollButton.parentElement!.textContent).toBe(`Roll d6 + d20${NOT_DECIDED}`)
+    expect(within(region()).queryByRole('radiogroup', { name: 'Profession 1 Choose a type.' })).toBeNull()
+    expect(roll).not.toHaveBeenCalled()
+    expect(choose).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-006, FR-DEC-008, NFR-REL-001 (slot-rolled): "Roll d6 + d20" rolls the root once, and before the save ends the card shows both rolls with their value boxes, the type and the entry lines, the actions and the open name; the focus goes to the result block', async () => {
+    const { session, control, saved } = await slotsStep({ document: person(), holdSave: true, random: sequence([2, 6]) })
+    const roll = vi.spyOn(session, 'roll')
+    await userEvent.click(segment('Roll'))
+    await userEvent.click(button('Roll d6 + d20'))
+    expect(roll).toHaveBeenCalledTimes(1)
+    expect(roll).toHaveBeenCalledWith(P1)
+
+    const result = block(P1)
+    expect(result.getAttribute('tabindex')).toBe('-1')
+    expect(texts(result, '.roll-value__total')).toEqual(['3', '7'])
+    expect(texts(result, '.roll-result__calc')).toEqual(['Rolled d6: 3 · Modifier +0 · Total 3', 'Rolled d20: 7 · Modifier +0 · Total 7'])
+    expect(texts(result, '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '7'])
+    expect(texts(result, '.roll-result__note')).toEqual(['No text added for this entry · CORE p.24'])
+    // A linha da entrada e a coluna dela, alvos do `?slot=` e do foco do "Roll d20".
+    expect(box(P1_CRIMINAL).getAttribute('tabindex')).toBe('-1')
+    expect(block(P1_CRIMINAL).getAttribute('tabindex')).toBe('-1')
+    expect(result.contains(box(P1_CRIMINAL))).toBe(true)
+    expect([button('Reroll d6 + d20').className, button('Reroll d20').className]).toEqual(['button-secondary typography-label', 'button-secondary typography-label'])
+    expect(within(region()).getByText('Reroll d20 keeps Criminal Professions.')).toBeTruthy()
+    expect(nameField().value).toBe('')
+    expect(segment('Roll').checked).toBe(true)
+    expect(counters()).toBe('2 of 4 decided2 open')
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(result)
+
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[P1]).toMatchObject({ mode: 'rolled', entry: '3', rolls: 1 })
+    expect(saved[0].decisions[P1_CRIMINAL]).toMatchObject({ mode: 'rolled', entry: '7', rolls: 1 })
+    expect(document.activeElement).toBe(result)
+  })
+
+  it('FR-DEC-015, FR-DEC-006 (slot-reroll): rerolled on the same type, an entry with no name or the same entry applies at once with the new rolls; "Reroll d20" rolls only the entry and focuses its column', async () => {
+    // O mesmo tipo e outra entrada, sem nome: as duas linhas novas, direto.
+    const first = await slotsStep({ document: person(criminal7('rolled')), holdSave: true, random: sequence([2, 13]) })
+    let roll = vi.spyOn(first.session, 'roll')
+    expect(segment('Roll').checked).toBe(true)
+    await userEvent.click(button('Reroll d6 + d20'))
+    expect(roll).toHaveBeenCalledWith(P1)
+    expect(texts(block(P1), '.roll-result__calc')).toEqual(['Rolled d6: 3 · Modifier +0 · Total 3', 'Rolled d20: 14 · Modifier +0 · Total 14'])
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '14'])
+    expect((first.session.getSnapshot() as { pending?: unknown }).pending).toBeUndefined()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1))
+    cleanup()
+
+    // A mesma entrada, com o nome: direto, e o nome continua.
+    const second = await slotsStep({ document: person(criminal7('rolled', 'Bell-counter')), holdSave: true, random: sequence([2, 6]) })
+    roll = vi.spyOn(second.session, 'roll')
+    await userEvent.click(button('Reroll d6 + d20'))
+    expect(roll).toHaveBeenCalledWith(P1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(texts(block(P1), '.roll-result__calc')).toEqual(['Rolled d6: 3 · Modifier +0 · Total 3', 'Rolled d20: 7 · Modifier +0 · Total 7'])
+    expect(block(P1_NAME).textContent).toBe('Profession 1 nameBell-counter')
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1))
+    cleanup()
+
+    // "Reroll d20", sem nome: só o d20, e o foco na coluna da entrada.
+    const third = await slotsStep({ document: person(criminal7('rolled')), holdSave: true, random: sequence([13]) })
+    roll = vi.spyOn(third.session, 'roll')
+    await userEvent.click(button('Reroll d20'))
+    expect(roll).toHaveBeenCalledWith(P1_CRIMINAL)
+    expect(texts(block(P1), '.roll-result__calc')).toEqual(['Rolled d6: 3 · Modifier +0 · Total 3', 'Rolled d20: 14 · Modifier +0 · Total 14'])
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_CRIMINAL))
+  })
+
+  it('FR-DEC-015, FR-CHG-004 (slot-reroll): when the reroll sets something aside, the command is called and the change waits as pending, with nothing saved (the dialog texts are T8)', async () => {
+    // Outro tipo, com o nome decidido.
+    const first = await slotsStep({ document: person(criminal7('rolled', 'Bell-counter')), random: sequence([4, 8]) })
+    let roll = vi.spyOn(first.session, 'roll')
+    await userEvent.click(button('Reroll d6 + d20'))
+    expect(roll).toHaveBeenCalledWith(P1)
+    expect(first.session.getSnapshot()).toMatchObject({ pending: { kind: 'roll', key: P1 } })
+    expect(first.repository.save).not.toHaveBeenCalled()
+    cleanup()
+
+    // Só o d20, noutra entrada, com o nome decidido.
+    const second = await slotsStep({ document: person(criminal7('rolled', 'Bell-counter')), random: sequence([13]) })
+    roll = vi.spyOn(second.session, 'roll')
+    await userEvent.click(button('Reroll d20'))
+    expect(roll).toHaveBeenCalledWith(P1_CRIMINAL)
+    expect(second.session.getSnapshot()).toMatchObject({ pending: { kind: 'roll', key: P1_CRIMINAL } })
+    expect(second.repository.save).not.toHaveBeenCalled()
+  })
+
+  it('FR-DEC-024, FR-DEC-012, NFR-REL-001 (slot-choose): checking a type only opens its table, with no command; choosing an entry calls choose with the type and the entry from the link, decides before the save ends with the focus on the radio, and the entries grid is not remounted', async () => {
+    const { session, control, saved } = await slotsStep({ document: person(), holdSave: true })
+    const choose = vi.spyOn(session, 'choose')
+    const decide = vi.spyOn(session, 'decide')
+    await userEvent.click(within(types()).getByText('Criminal Professions', { exact: true }))
+    expect(choose).not.toHaveBeenCalled()
+    expect(decide).not.toHaveBeenCalled()
+    expect((within(types()).getByRole('radio', { name: '3 Criminal Professions' }) as HTMLInputElement).checked).toBe(true)
+    const grid = entries('Criminal Professions')
+    const radios = within(grid).getAllByRole('radio') as HTMLInputElement[]
+    expect(radios).toHaveLength(20)
+    expect(radios.some((radio) => radio.checked || radio.disabled)).toBe(false)
+    expect(entryRadio('Criminal Professions', '7 CORE p.24')).toBeTruthy()
+    expect(within(region()).getByText(NOT_DECIDED)).toBeTruthy()
+
+    await userEvent.click(within(grid).getByText('7', { exact: true }))
+    expect(choose).toHaveBeenCalledWith([
+      { key: P1, value: '3' },
+      { key: P1_CRIMINAL, value: '7' },
+    ])
+    expect(entryRadio('Criminal Professions', '7 CORE p.24').checked).toBe(true)
+    expect(entries('Criminal Professions')).toBe(grid)
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '7'])
+    expect(texts(block(P1), '.roll-result__calc')).toEqual([])
+    expect(block(P1).querySelector('.roll-value')).toBeNull()
+    expect(nameField()).toBeTruthy()
+    expect(segment('Choose').checked).toBe(true)
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(entryRadio('Criminal Professions', '7 CORE p.24'))
+
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[P1]).toMatchObject({ mode: 'chosen', value: '3' })
+    expect(saved[0].decisions[P1_CRIMINAL]).toMatchObject({ mode: 'chosen', value: '7' })
+    expect(document.activeElement).toBe(entryRadio('Criminal Professions', '7 CORE p.24'))
+
+    // O marcado não chama comando; outro tipo aberto não muda o resultado, que continua dizendo a decisão.
+    await userEvent.click(within(entries('Criminal Professions')).getByText('7', { exact: true }))
+    expect(choose).toHaveBeenCalledTimes(1)
+    await userEvent.click(within(types()).getByText('Martial Professions', { exact: true }))
+    expect((within(entries('Martial Professions')).getAllByRole('radio') as HTMLInputElement[]).some((radio) => radio.checked)).toBe(false)
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '7'])
+    expect(choose).toHaveBeenCalledTimes(1)
+  })
+
+  it('FR-DEC-013 (slot-choose, rolled-already-yours): an entry the other slot has is disabled as "already yours" and calls no command; the repeatable ones never are; a roll that lands on it still counts and says so', async () => {
+    const { session } = await slotsStep({ document: person({ [P2]: chosen('3'), [P2_CRIMINAL]: chosen('7') }), holdSave: true, random: sequence([2, 6]) })
+    const choose = vi.spyOn(session, 'choose')
+    await userEvent.click(within(types()).getByText('Criminal Professions', { exact: true }))
+    const owned = entryRadio('Criminal Professions', '7 CORE p.24')
+    expect(owned.disabled).toBe(true)
+    expect(describedBy(owned)).toEqual(['already yours'])
+    expect(owned.closest('label')!.textContent).toBe('7CORE p.24 · already yours')
+    expect((within(entries('Criminal Professions')).getAllByRole('radio') as HTMLInputElement[]).filter((radio) => radio.disabled)).toEqual([owned])
+    await userEvent.click(within(entries('Criminal Professions')).getByText('7', { exact: true }))
+    expect(choose).not.toHaveBeenCalled()
+    // Na Profession 2, a própria entrada não é "already yours".
+    expect(entryRadio('Criminal Professions', '7 CORE p.24', 2).disabled).toBe(false)
+
+    await userEvent.click(segment('Roll'))
+    await userEvent.click(button('Roll d6 + d20'))
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '7'])
+    expect(texts(block(P1), '.roll-result__note')).toEqual(['No text added for this entry · CORE p.24', 'Already yours from another result. It still counts.'])
+    cleanup()
+
+    // As `repeatable` (D4): com a Common 3 na Profession 2, a 3 da Profession 1 continua habilitada.
+    await slotsStep({ document: person({ [P2]: chosen('2'), [`${P2}=2/profession`]: chosen('3') }) })
+    await userEvent.click(within(types()).getByText('Common Professions', { exact: true }))
+    expect(entryRadio('Common Professions', '3 Artisan').disabled).toBe(false)
+    expect(entryRadio('Common Professions', '3 Artisan').hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('FR-DEC-006, FR-FLOW-010, FR-FLOW-011 (type-entry-open): with the type decided and the entry open, the entry line says it is not decided, Roll shows "Roll d20", Open decisions lists the table, ?slot= focuses the entry line, and "Roll d20" rolls only it and focuses its column', async () => {
+    const { session, control, saved } = await slotsStep({ document: person({ [P1]: chosen('3') }), holdSave: true, random: sequence([6]) }, P1_CRIMINAL)
+    expect(document.activeElement).toBe(box(P1_CRIMINAL))
+    expect(within(aside()).getByRole('link', { name: /^Criminal Professions\s*Professions & languages · Profession 1$/ })).toBeTruthy()
+    expect(counters()).toBe('1 of 3 decided2 open')
+    // Choose (o modo da raiz): o tipo da decisão aberto, sem entrada marcada; a linha da entrada sem decisão.
+    expect(segment('Choose').checked).toBe(true)
+    expect((within(entries('Criminal Professions')).getAllByRole('radio') as HTMLInputElement[]).some((radio) => radio.checked)).toBe(false)
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23'])
+    expect(box(P1_CRIMINAL).textContent).toBe(NOT_DECIDED)
+
+    const roll = vi.spyOn(session, 'roll')
+    await userEvent.click(segment('Roll'))
+    expect(button('Roll d20').className).toBe('button-primary typography-label')
+    expect(box(P1_CRIMINAL).contains(button('Roll d20'))).toBe(true)
+    expect(button('Roll d6 + d20').className).toBe('button-secondary typography-label')
+    expect(within(region()).queryByText(/keeps/)).toBeNull()
+    await userEvent.click(button('Roll d20'))
+    expect(roll).toHaveBeenCalledWith(P1_CRIMINAL)
+    expect(texts(block(P1), '.roll-result__calc')).toEqual(['Rolled d20: 7 · Modifier +0 · Total 7'])
+    expect(within(region()).getByText('Reroll d20 keeps Criminal Professions.')).toBeTruthy()
+    expect(button('Roll d6 + d20')).toBeTruthy()
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_CRIMINAL))
+    control.release()
+    await storySettled(session, saved, 1)
+  })
+
+  it('FR-DEC-009, FR-STEP-019, FR-FLOW-011, NFR-REL-001 (profession-name-open, profession-named): the dashed box has the field "Profession 1 name" with its help and limit, the GM mark unchecked and "Use this name"; checking the mark writes nothing; "Use this name" writes the name with the mark, which shows before the save ends with the focus on the name block', async () => {
+    const { session, control, saved } = await slotsStep({ document: person(criminal7()), holdSave: true }, P1_NAME)
+    const write = vi.spyOn(session, 'write')
+    const container = box(P1_NAME)
+    expect(document.activeElement).toBe(container)
+    expect(container.className).toBe('subdecision profession-name')
+    expect(container.getAttribute('tabindex')).toBe('-1')
+    expect(nameField().maxLength).toBe(100)
+    expect(describedBy(nameField())).toEqual([HELP_7])
+    expect(within(container).getByText(LATER)).toBeTruthy()
+
+    // C4: o `checkbox` no DOM: o `input` com o nome pelo rótulo e a frase por `aria-describedby`; o `label` desenha a caixa e o anel.
+    const mark = approval()
+    expect(mark.type).toBe('checkbox')
+    expect(mark.hasAttribute('aria-label')).toBe(false)
+    expect(describedBy(mark)).toEqual([MARK_HELP])
+    expect(mark.checked).toBe(false)
+    const label = mark.closest('label')!
+    expect(label.className).toBe('checkbox typography-body')
+    expect(label.hasAttribute('data-focus-ring')).toBe(true)
+    expect(label.querySelector('.checkbox__box')!.getAttribute('aria-hidden')).toBe('true')
+    mark.focus()
+    await userEvent.keyboard(' ')
+    expect(approval().checked).toBe(true)
+    expect(label.hasAttribute('data-selected')).toBe(true)
+    expect(document.activeElement).toBe(approval())
+    await userEvent.click(within(container).getByText(MARK))
+    expect(approval().checked).toBe(false)
+    await userEvent.click(within(container).getByText(MARK))
+    expect(approval().checked).toBe(true)
+    expect(write).not.toHaveBeenCalled()
+
+    // O rascunho e a marca sobrevivem à troca de segmento.
+    await userEvent.type(nameField(), 'Bell-counter')
+    await userEvent.click(segment('Roll'))
+    await userEvent.click(segment('Choose'))
+    expect(nameField().value).toBe('Bell-counter')
+    expect(approval().checked).toBe(true)
+
+    await userEvent.click(button('Use this name'))
+    expect(write).toHaveBeenCalledWith(P1_NAME, 'Bell-counter', { approved: true })
+    expect(block(P1_NAME).textContent).toBe(`Profession 1 nameBell-counter${MARK}`)
+    expect(box(P1_NAME).className).toBe('subdecision profession-name subdecision--decided')
+    expect(within(box(P1_NAME)).getByText('Decided.')).toBeTruthy()
+    expect(within(box(P1_NAME)).queryByText(LATER)).toBeNull()
+    expect([button('Change name').className, button('Undo name').className]).toEqual(['button-secondary typography-label', 'button-secondary typography-label'])
+    expect(counters()).toBe('3 of 4 decided1 open')
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_NAME))
+
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[P1_NAME]).toEqual({ mode: 'written', text: 'Bell-counter', approved: true, logged: 1 })
+    expect(document.activeElement).toBe(block(P1_NAME))
+  })
+
+  it('FR-DEC-009 (profession-name-open, profession-name-refused): an empty name is refused in the live region with the focus where it was, and the field and the mark stay as they were; Enter sends the name', async () => {
+    const { session, control, saved } = await slotsStep({ document: person(criminal7()), holdSave: true })
+    const write = vi.spyOn(session, 'write')
+    await userEvent.type(nameField(), '   ')
+    await userEvent.click(within(region()).getByText(MARK))
+    await userEvent.click(button('Use this name'))
+    expect(write).toHaveBeenCalledWith(P1_NAME, '   ', { approved: true })
+    const error = await within(region()).findByText(EMPTY)
+    expect(error.closest('[aria-live="polite"]')).toBeTruthy()
+    expect(nameField().getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(button('Use this name'))
+    expect(nameField().value).toBe('   ')
+    expect(approval().checked).toBe(true)
+
+    // Pelo Enter, o foco fica no campo; a próxima edição tira a mensagem.
+    await userEvent.click(nameField())
+    await userEvent.keyboard('{Enter}')
+    expect(await within(region()).findByText(EMPTY)).toBeTruthy()
+    expect(document.activeElement).toBe(nameField())
+    await userEvent.clear(nameField())
+    expect(within(region()).queryByText(EMPTY)).toBeNull()
+    await userEvent.click(within(region()).getByText(MARK))
+    await userEvent.type(nameField(), 'Fog-seller{Enter}')
+    expect(write).toHaveBeenLastCalledWith(P1_NAME, 'Fog-seller', { approved: false })
+    expect(block(P1_NAME).textContent).toBe('Profession 1 nameFog-seller')
+    control.release()
+    await storySettled(session, saved, 1)
+  })
+
+  it('FR-DEC-009, FR-STEP-019 (profession-name-again): "Change name" opens the form with the name and the mark, the focus in the field at the end; Cancel and the same trimmed name with the same mark close it with no command; changing only the mark writes, and another name keeps the mark as the form has it', async () => {
+    const { session, control, saved } = await slotsStep({ document: person(criminal7('chosen', 'Bell-counter')), holdSave: true })
+    const write = vi.spyOn(session, 'write')
+    await userEvent.click(button('Change name'))
+    expect(nameField().value).toBe('Bell-counter')
+    expect(approval().checked).toBe(false)
+    expect(document.activeElement).toBe(nameField())
+    expect(nameField().selectionStart).toBe('Bell-counter'.length)
+    expect(button('Use this name')).toBeTruthy()
+
+    await userEvent.click(button('Cancel'))
+    expect(document.activeElement).toBe(button('Change name'))
+    await userEvent.click(button('Change name'))
+    await userEvent.type(nameField(), '  ')
+    await userEvent.click(button('Use this name'))
+    expect(document.activeElement).toBe(button('Change name'))
+    expect(write).not.toHaveBeenCalled()
+
+    // Só a marca: uma mudança.
+    await userEvent.click(button('Change name'))
+    await userEvent.click(within(region()).getByText(MARK))
+    await userEvent.click(button('Use this name'))
+    expect(write).toHaveBeenCalledWith(P1_NAME, 'Bell-counter', { approved: true })
+    expect(block(P1_NAME).textContent).toBe(`Profession 1 nameBell-counter${MARK}`)
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_NAME))
+    control.release()
+    await storySettled(session, saved, 1)
+
+    // Outro nome: o formulário abre com a marca atual, e ela vai como está nele.
+    control.hold()
+    await userEvent.click(button('Change name'))
+    expect(approval().checked).toBe(true)
+    await userEvent.clear(nameField())
+    await userEvent.type(nameField(), 'Fog-seller')
+    await userEvent.click(button('Use this name'))
+    expect(write).toHaveBeenLastCalledWith(P1_NAME, 'Fog-seller', { approved: true })
+    expect(block(P1_NAME).textContent).toBe(`Profession 1 nameFog-seller${MARK}`)
+    control.release()
+    await storySettled(session, saved, 2)
+  })
+
+  it('FR-DEC-009 (profession-name-undone): "Undo name" clears the name, and the open form comes back empty and unchecked in the dashed box, with the focus in the field, before the save ends', async () => {
+    const { session, control, saved } = await slotsStep({ document: person({ ...criminal7('chosen'), [P1_NAME]: { ...written('Bell-counter', true), logged: 7 } }), holdSave: true })
+    const clear = vi.spyOn(session, 'clear')
+    expect(block(P1_NAME).textContent).toBe(`Profession 1 nameBell-counter${MARK}`)
+    await userEvent.click(button('Undo name'))
+    expect(clear).toHaveBeenCalledWith(P1_NAME)
+    expect(nameField().value).toBe('')
+    expect(approval().checked).toBe(false)
+    expect(box(P1_NAME).className).toBe('subdecision profession-name')
+    expect(within(box(P1_NAME)).getByText(LATER)).toBeTruthy()
+    expect(counters()).toBe('2 of 4 decided2 open')
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(nameField())
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(saved[0].decisions[P1_NAME]).toBeUndefined()
+  })
+
+  it('FR-STEP-019, FR-DEC-010 (printed-name): the Common 3 shows Artisan in a solid box, out of the counters, with "Change name"; a typed name shows next to Artisan, and "Undo name" goes back to Artisan with the focus on the name block', async () => {
+    const { session, control, saved } = await slotsStep({ document: person({ [P1]: chosen('2'), [P1_COMMON]: chosen('3') }), holdSave: true })
+    const write = vi.spyOn(session, 'write')
+    const clear = vi.spyOn(session, 'clear')
+    const container = box(P1_ARTISAN)
+    expect(container.className).toBe('subdecision profession-name subdecision--decided')
+    expect(block(P1_ARTISAN).textContent).toBe('Profession 1 nameArtisanThe name that comes with this entry. You can use your own instead.')
+    expect(within(container).queryByText(LATER)).toBeNull()
+    expect(within(container).queryByText('Decided.')).toBeNull()
+    expect(within(container).queryByRole('textbox')).toBeNull()
+    expect(within(container).queryByRole('button', { name: 'Undo name' })).toBeNull()
+    expect(counters()).toBe('2 of 3 decided1 open')
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['2 Common Professions CORE p.23', '3 Artisan'])
+
+    await userEvent.click(button('Change name'))
+    expect(nameField().value).toBe('')
+    expect(describedBy(nameField())).toEqual(['Type the name to use instead of Artisan. Up to 100 characters.'])
+    expect(approval().checked).toBe(false)
+    expect(document.activeElement).toBe(nameField())
+    await userEvent.click(button('Cancel'))
+    expect(document.activeElement).toBe(button('Change name'))
+    expect(write).not.toHaveBeenCalled()
+
+    await userEvent.click(button('Change name'))
+    await userEvent.type(nameField(), 'Lamp-mender')
+    await userEvent.click(button('Use this name'))
+    expect(write).toHaveBeenCalledWith(P1_ARTISAN, 'Lamp-mender', { approved: false })
+    expect(block(P1_ARTISAN).textContent).toBe('Profession 1 nameLamp-mender · Artisan')
+    expect(within(box(P1_ARTISAN)).queryByText('Decided.')).toBeNull()
+    expect(button('Undo name')).toBeTruthy()
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_ARTISAN))
+    control.release()
+    await storySettled(session, saved, 1)
+
+    control.hold()
+    await userEvent.click(button('Undo name'))
+    expect(clear).toHaveBeenCalledWith(P1_ARTISAN)
+    expect(block(P1_ARTISAN).textContent).toBe('Profession 1 nameArtisanThe name that comes with this entry. You can use your own instead.')
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_ARTISAN))
+    control.release()
+    await storySettled(session, saved, 2)
+  })
+
+  it('FR-CHAR-010, NFR-REL-001: when the saves fail, the chosen profession and the name stay on screen with the frame alert, and the end of each save does not move the focus', async () => {
+    const { control } = await slotsStep({ document: person(), holdSave: true, failSave: true })
+    await userEvent.click(within(types()).getByText('Criminal Professions', { exact: true }))
+    await userEvent.click(within(entries('Criminal Professions')).getByText('7', { exact: true }))
+    expect(entryRadio('Criminal Professions', '7 CORE p.24').checked).toBe(true)
+    control.release()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Your last choice wasn't saved/)
+    await act(async () => {})
+    await nextFrame()
+    expect(document.activeElement).toBe(entryRadio('Criminal Professions', '7 CORE p.24'))
+    expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '7'])
+
+    control.hold()
+    await userEvent.type(nameField(), 'Bell-counter')
+    await userEvent.click(button('Use this name'))
+    expect(block(P1_NAME).textContent).toBe('Profession 1 nameBell-counter')
+    await nextFrame()
+    expect(document.activeElement).toBe(block(P1_NAME))
+    control.release()
+    await act(async () => {})
+    await nextFrame()
+    expect(screen.getByRole('alert').textContent).toMatch(/Your last choice wasn't saved/)
+    expect(document.activeElement).toBe(block(P1_NAME))
   })
 })

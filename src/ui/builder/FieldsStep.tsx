@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
-import type { CharacterView, GainedLanguage, OpenDecision, StepView } from '../../engine'
+import type { CharacterSession, Snapshot } from '../../app'
+import type { CharacterView, GainedLanguage, OpenDecision, SlotView, StepView } from '../../engine'
 import { href } from '../router'
+import { ChainedTableCard } from './ChainedTableCard'
 import {
   abilitiesText,
   decisionTitle,
@@ -12,21 +14,46 @@ import {
   resultOrigin,
 } from './copy'
 import { PendingList } from './FallbackStep'
+import { useActions } from './hooks'
+
+type Ready = Extract<Snapshot, { status: 'ready' }>
+type TableSlot = Extract<SlotView, { kind: 'table' }>
 
 /**
  * Corpo de uma etapa pela `step.fields` (SCR-WEB-010; ui-design da FEAT-012; D12): um `sheet-field` por campo, na ordem
  * do pacote, e as pendências da própria etapa como no `FallbackStep` (o `language-or-profession` do Human, FEAT-016).
- * O motor não sabe que é a Professions & languages: a tela sai dos campos, nunca do id nem do nome da etapa.
+ * Antes dos campos, um cartão por vaga raiz `table` da etapa, na ordem das vagas (ui-design da FEAT-032, SCR-WEB-010).
+ * O motor não sabe que é a Professions & languages: a tela sai dos campos e do `kind` e do `source` das vagas, nunca do
+ * id nem do nome da etapa.
  */
-export function FieldsStep({ id, view, step, nameOf }: {
-  id: string
-  view: CharacterView
+export function FieldsStep({ session, snapshot, step, nameOf }: {
+  session: CharacterSession
+  snapshot: Ready
   step: StepView
   nameOf: (id: string) => string
 }) {
-  const own = pendingIn(step, view.slots)
+  const { view, id } = snapshot
+  const actions = useActions()
+  const roots = view.slots.filter((slot): slot is TableSlot => slot.stepId === step.id && slot.kind === 'table' && slot.source === null)
+  // As pendências fora dos cartões: nem as raízes nem o que descende delas (`{chave da raiz}=…`), que os cartões mostram.
+  const own = pendingIn(step, view.slots).filter((slot) => !roots.some((root) => slot.key === root.key || slot.key.startsWith(`${root.key}=`)))
   return (
     <>
+      {roots.length > 0 && (
+        <div className="roll-cards">
+          {roots.map((root) => (
+            <ChainedTableCard
+              key={root.key}
+              session={session}
+              slot={root}
+              slots={view.slots}
+              decisions={snapshot.document.decisions}
+              actions={actions}
+              nameOf={nameOf}
+            />
+          ))}
+        </div>
+      )}
       <div className="sheet-fields">
         {(step.fields ?? []).map((field) =>
           field === 'professions' ? (

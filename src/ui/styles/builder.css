@@ -1188,6 +1188,83 @@ a.step-map__item--current:hover {
   gap: var(--space-2);
 }
 
+/* Vagas de profissão (SCR-WEB-010; ui-design da FEAT-032, Cartão da vaga): o resultado com a linha do tipo e a da entrada,
+   --space-3 entre elas; abaixo, a linha de ações e a frase do que o d20 mantém. */
+.roll-card__result {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.roll-card__keeps {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.roll-card__keeps-note,
+.profession-name__note,
+.approval__help {
+  color: var(--color-text-secondary);
+}
+
+/* O nome de profissão (profession-name-open, -named, printed-name): a caixa da subdecision; o bloco do nome e as ações
+   --space-3 abaixo um do outro. */
+.profession-name > .name-box__actions {
+  margin-top: var(--space-1);
+}
+
+/* A marca do mestre --space-3 abaixo da ajuda; a frase dela alinhada ao rótulo, depois da caixa. */
+.approval {
+  display: grid;
+  gap: var(--space-0-5);
+  margin-top: var(--space-3);
+}
+
+.approval__help {
+  padding-left: calc(var(--size-checkbox) + var(--space-2));
+}
+
+/* checkbox (design.md §4; E13): caixa de --size-checkbox, borda control; marcada, fundo action-primary e visto branco.
+   Rótulo à direita, a área inteira clicável; o anel no rótulo (C18). */
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+  min-height: var(--size-control-sm);
+  cursor: pointer;
+}
+
+.checkbox__box {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--size-checkbox);
+  height: var(--size-checkbox);
+  background: var(--color-background-surface);
+  border: var(--border-width-default) solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-inverse);
+}
+
+.checkbox[data-selected] .checkbox__box {
+  background: var(--color-action-primary);
+  border-color: var(--color-action-primary);
+}
+
+.checkbox[data-focus-visible] {
+  outline: var(--border-width-focus) solid var(--color-focus);
+  outline-offset: var(--space-0-5);
+  border-radius: var(--radius-sm);
+}
+
+@media (pointer: coarse) {
+  .checkbox {
+    min-height: var(--size-touch-target);
+  }
+}
+
 /* Enter result (design.md §4, text-input e Validação): rótulo acima, ações à direita do campo, ajuda e erro abaixo. */
 .enter-form {
   display: grid;
