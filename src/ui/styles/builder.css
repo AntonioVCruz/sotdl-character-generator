@@ -442,6 +442,7 @@ a.step-map__item--current:hover {
   background: var(--color-background-surface);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .segmented-control__segment + .segmented-control__segment {
@@ -1138,6 +1139,13 @@ a.step-map__item--current:hover {
   color: var(--color-text-secondary);
 }
 
+/* O nome digitado numa opção de leitura e no rodapé da reading-kept (ui-design da FEAT-032) quebra na largura da caixa. */
+.language-box__name,
+.language-box__note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* A vaga do nome, --space-3 abaixo da grade (gap + margem); o bloco do nome lido a partir do rótulo, com as ações
    --space-3 abaixo (name-open, name-decided). */
 .name-box {
@@ -1206,6 +1214,22 @@ a.step-map__item--current:hover {
   color: var(--color-text-secondary);
 }
 
+/* As duas trocas (slot-trade): o rótulo, o controle e as frases empilhados; no celular, lado a lado na largura do corpo. */
+.trade {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.trade > .typography-meta {
+  color: var(--color-text-secondary);
+}
+
+@media (--bp-md) {
+  .trade__options {
+    justify-self: start;
+  }
+}
+
 /* O nome de profissão (profession-name-open, -named, printed-name): a caixa da subdecision; o bloco do nome e as ações
    --space-3 abaixo um do outro. */
 .profession-name > .name-box__actions {
@@ -1230,7 +1254,7 @@ a.step-map__item--current:hover {
   align-items: center;
   justify-self: start;
   gap: var(--space-2);
-  min-height: var(--size-control-sm);
+  min-height: var(--size-control);
   cursor: pointer;
 }
 
@@ -1385,6 +1409,12 @@ a.step-map__item--current:hover {
   gap: var(--space-2);
 }
 
+/* As duas tabelas de uma vaga de profissão (ui-design da FEAT-032, "Current × New"): a do tipo --space-2 abaixo da raiz. */
+.impact-dialog__tables {
+  display: grid;
+  gap: var(--space-2);
+}
+
 .impact-dialog__lists {
   display: grid;
   gap: var(--space-4);
@@ -1438,6 +1468,10 @@ a.step-map__item--current:hover {
 /* Linha de decisão (ui-design da FEAT-011): "depends on" numa linha abaixo. */
 .decision-line {
   display: grid;
+}
+
+.decision-line__value {
+  overflow-wrap: anywhere;
 }
 
 /* open-notice (ui-design da FEAT-011, Moldura): o inline-alert warning com as listas e "Dismiss". */

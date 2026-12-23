@@ -1,61 +1,50 @@
 import { useState } from 'react'
 import { Check } from 'lucide-react'
-import { Button, Checkbox, Radio, RadioGroup } from 'react-aria-components'
+import { Button, Radio, RadioGroup } from 'react-aria-components'
 import type { CharacterSession, ChooseLink, Snapshot } from '../../app'
-import { parentKey, toOpenDecision, type EntryView, type SlotView, type TableResult, type TableView } from '../../engine'
+import { parentKey, toOpenDecision, type SlotView, type TableResult, type TableView } from '../../engine'
 import {
   ALREADY_YOURS,
   chooseFrom,
-  DECIDED,
   decisionTitle,
+  entryChips,
+  entryOf,
   keepsText,
-  LATER,
+  linkOf,
   MODE_LABEL,
-  NAME_TEXT,
   NO_TEXT,
   NOT_DECIDED,
   PROFESSION_TEXT,
-  professionNameHelp,
   rangeText,
   resultCalc,
   slotElementId,
   sourceBadge,
   tableDice,
+  tradeIn,
+  tradeText,
 } from './copy'
+import { resultId, useClickMark, useGrantCommands, type Actions } from './hooks'
 import { SourceBadge } from './parts'
-import { nameFieldId, resultId, useClickMark, useNameEditing, type Actions, type NameRefusal } from './hooks'
-import { DiceActions, NameForm, ValueBox } from './TablesStep'
+import { ProfessionNameBox } from './ProfessionNameBox'
+import { DiceActions, EffectChips, LanguageBox, ValueBox, type LanguageValue } from './TablesStep'
 
 type Ready = Extract<Snapshot, { status: 'ready' }>
 type Decisions = Ready['document']['decisions']
 type TableSlot = Extract<SlotView, { kind: 'table' }>
 type NameSlot = Extract<SlotView, { kind: 'name' }>
+type LanguageSlot = Extract<SlotView, { kind: 'choose-entity' }>
 /** Os segmentos da vaga raiz (`table.modes`): Roll, Choose e a troca. */
 type Mode = 'roll' | 'choose' | 'trade'
-/** O formulário do nome de profissão: o texto e a marca do mestre (FEAT-032 D2). */
-interface NameDraft {
-  text: string
-  approved: boolean
-}
-
 const SEGMENT_LABEL: Record<Mode, string> = { roll: MODE_LABEL.roll, choose: MODE_LABEL.choose, trade: PROFESSION_TEXT.trade }
-const EMPTY_NAME: NameDraft = { text: '', approved: false }
 const ids = (key: string) => key.replace(/[^a-z0-9-]/g, '_')
-
-/** A tabela ligada a uma entrada pela concessão `table` (FEAT-032 §3.2), com a chave da vaga que ela abre. */
-const linkOf = (entry: EntryView | undefined) => {
-  const grant = entry?.grants.find((candidate) => candidate.kind === 'table')
-  return grant?.kind === 'table' ? grant : undefined
-}
 
 /** O modo de um resultado decidido, como segmento: a escolha é Choose; a rolagem, Roll. */
 const modeOf = (result: TableResult): Mode => (result.mode === 'chosen' ? 'choose' : result.mode === 'traded' ? 'trade' : 'roll')
 
 /**
  * O cartão de uma vaga raiz `table` (SCR-WEB-010; ui-design da FEAT-032, Cartão da vaga): a raiz e a tabela da entrada
- * dela, encadeadas pela concessão `table` (D7, D10), com o nome de profissão abaixo. Tudo sai do `kind`, do `source` e das
- * concessões das vagas, nunca do id nem do nome da etapa (ADR-003 §6). A troca (o corpo do segmento e o resultado), as
- * caixas de idioma e o Roll all ficam com a T8.
+ * dela, encadeadas pela concessão `table` (D7, D10), ou a troca por um idioma, com o nome de profissão e as caixas de idioma
+ * abaixo. Tudo sai do `kind`, do `source` e das concessões das vagas, nunca do id nem do nome da etapa (ADR-003 §6).
  */
 export function ChainedTableCard({ session, slot, slots, decisions, actions, nameOf }: {
   session: CharacterSession
@@ -71,10 +60,18 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
   const base = slotElementId(slot.key)
   const titleId = `${base}-title`
   const label = decisionTitle(toOpenDecision(slot), nameOf)
-  const typeEntry = result && 'entry' in result ? table.entries.find((entry) => entry.key === result.entry) : undefined
+  const typeEntry = entryOf(slot)
   const link = linkOf(typeEntry)
   const child = link ? slots.find((candidate): candidate is TableSlot => candidate.key === link.slot && candidate.kind === 'table') : undefined
-  const name = child && slots.find((candidate): candidate is NameSlot => candidate.kind === 'name' && parentKey(candidate.key) === child.key)
+  const nameUnder = (key: string) => slots.find((candidate): candidate is NameSlot => candidate.kind === 'name' && parentKey(candidate.key) === key)
+  const name = child && nameUnder(child.key)
+  // As vagas de idioma da troca, do tipo ou da entrada, na ordem das vagas (trade-language, read-write-open).
+  const languages = slots.filter((candidate): candidate is LanguageSlot => {
+    if (candidate.kind !== 'choose-entity' || candidate.of !== 'language') return false
+    const parent = parentKey(candidate.key)
+    return parent === slot.key || (child !== undefined && parent === child.key)
+  })
+  const traded = result?.mode === 'traded' ? result.trade : undefined
 
   // O dado do título: o da raiz mais o das tabelas ligadas ("d6 + d20"); com ligadas de dados diferentes, só o da raiz.
   const rootDice = tableDice(table.dice)
@@ -103,7 +100,9 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
   }
 
   // Foco depois de Roll, Reroll, "Use this name" e "Undo name", pela marca do clique (Destinos de foco; C2).
-  const { marked, refusal } = useClickMark(decisions)
+  const mark = useClickMark(decisions)
+  const { marked, refusal } = mark
+  const { writeName, undoName, undoChoice } = useGrantCommands(session, actions, mark)
 
   async function roll(key: string) {
     const action = actions.next()
@@ -117,28 +116,31 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
     refusal(await session.choose(links), action)
   }
 
-  /** "Use this name" com a marca (profession-name-open): devolve a recusa a mostrar só sem ação depois do clique (DEF-006). */
-  async function writeName(key: string, text: string, approved: boolean): Promise<NameRefusal | null> {
+  /** Escolher a troca ou um idioma decide no clique, sem marca nem foco programático (slot-trade, trade-language). */
+  async function decide(key: string, value: LanguageValue | { trade: string }) {
     const action = actions.next()
-    marked(key, action)
-    const refused = refusal(await session.write(key, text, { approved }), action)
-    return refused && (refused.reason === 'empty-text' || refused.reason === 'invalid-value') && actions.isLatest(action) ? refused.reason : null
-  }
-
-  /** "Undo name": o foco vai ao campo vazio do nome obrigatório, ou ao bloco do nome do pacote (profession-name-undone, printed-name). */
-  async function undoName(nameSlot: NameSlot) {
-    const action = actions.next()
-    marked(nameSlot.key, action, nameSlot.printed === undefined ? nameFieldId(nameSlot.key) : resultId(nameSlot.key))
-    refusal(await session.clear(nameSlot.key), action)
+    refusal(await session.decide(key, value), action)
   }
 
   const childDice = link ? tableDice(link.table.dice) : ''
-  const childKey = child?.result && 'entry' in child.result ? child.result.entry : undefined
-  const childEntry = child?.table.entries.find((entry) => entry.key === childKey)
+  const childEntry = child && entryOf(child)
+  const typeChips = typeEntry ? entryChips(typeEntry, slots, nameOf) : []
+  const childChips = childEntry ? entryChips(childEntry, slots, nameOf) : []
+  const trade = traded === undefined ? undefined : tradeIn(table, traded)
   const rolled = (candidate: TableResult | undefined): candidate is Extract<TableResult, { mode: 'rolled' }> => candidate?.mode === 'rolled'
 
-  /** O resultado vigente (Resultado da vaga): a linha do tipo e a da entrada; a caixa de valor só no segmento Roll. */
-  const resultBlock = result && typeEntry && link && (
+  /** O resultado vigente (Resultado da vaga): a troca, ou a linha do tipo e a da entrada; a caixa de valor só no segmento Roll. */
+  const resultBlock = traded !== undefined ? (
+    <div id={resultId(slot.key)} tabIndex={-1} className="roll-card__result">
+      <div className="roll-result__column">
+        <p className="typography-title-sm">{PROFESSION_TEXT.traded}</p>
+        <p className="typography-meta roll-result__note">
+          {trade && `${tradeText(trade.abilities).option} · `}
+          <SourceBadge provenance={table.provenance} />
+        </p>
+      </div>
+    </div>
+  ) : typeEntry && link && (
     <div id={resultId(slot.key)} tabIndex={-1} className="roll-card__result">
       <div className="roll-result">
         {mode === 'roll' && rolled(result) && <ValueBox result={result} />}
@@ -148,6 +150,7 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
             <span className="typography-badge">{rangeText(typeEntry.key)}</span>{' '}
             <span className="typography-title-sm">{link.table.name}</span> <SourceBadge provenance={typeEntry.provenance} />
           </p>
+          {typeChips.length > 0 && <EffectChips texts={typeChips} />}
         </div>
       </div>
       {child && (
@@ -172,6 +175,7 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
                 </p>
                 {/* rolled-already-yours: a entrada que o personagem já tem por outra origem vale (P7), e a tela diz. */}
                 {childEntry.owned && <p className="typography-meta roll-result__note">{PROFESSION_TEXT.rolledOwned}</p>}
+                {childChips.length > 0 && <EffectChips texts={childChips} />}
               </div>
             </>
           ) : (
@@ -260,7 +264,8 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
             <span className="typography-meta roll-result__note">{NOT_DECIDED}</span>
           </DiceActions>
         )}
-        {resultBlock || (mode === 'choose' && <p className="typography-meta roll-result__note">{NOT_DECIDED}</p>)}
+        {mode === 'trade' && <TradeBody base={base} titleId={titleId} table={table} chosen={traded ?? null} onTrade={(id) => decide(slot.key, { trade: id })} />}
+        {resultBlock || (mode !== 'roll' && <p className="typography-meta roll-result__note">{NOT_DECIDED}</p>)}
         {rollActions}
         {name && (
           <ProfessionNameBox
@@ -268,10 +273,28 @@ export function ChainedTableCard({ session, slot, slots, decisions, actions, nam
             slot={name}
             logged={decisions[name.key]?.logged}
             actions={actions}
-            onName={(text, approved) => writeName(name.key, text, approved)}
+            onName={(text, approved) => writeName(name.key, text, { approved })}
             onUndo={() => undoName(name)}
           />
         )}
+        {languages.map((language) => {
+          const typed = nameUnder(language.key)
+          return (
+            <LanguageBox
+              key={language.key}
+              slot={language}
+              nameSlot={typed}
+              nameLogged={typed && decisions[typed.key]?.logged}
+              provenance={(parentKey(language.key) === slot.key ? typeEntry : childEntry)?.provenance}
+              nameOf={nameOf}
+              actions={actions}
+              onChoose={(value) => decide(language.key, value)}
+              onUndo={() => undoChoice(language.key)}
+              onName={(text) => writeName(typed!.key, text)}
+              onUndoName={() => undoName(typed!)}
+            />
+          )
+        })}
       </div>
     </section>
   )
@@ -365,110 +388,56 @@ function TypeGrids({ base, titleId, table, open, chosen, onOpen, onChoose }: {
 }
 
 /**
- * O nome de profissão (profession-name-open a printed-name): o formulário do nome da FEAT-012 (`NameForm`, com o
- * comportamento do `NameBox`) com a marca do mestre. Sem nome no pacote, a vaga é obrigatória: caixa tracejada com o
- * formulário aberto até haver nome. Com nome no pacote (`printed`), opcional: caixa sólida, formulário fechado. Alvo do
- * `?slot=` (FR-FLOW-011).
+ * O corpo do segmento "Trade for a language" (slot-trade; FR-STEP-017): as trocas de `table.trade`, que decidem no clique,
+ * como o Size; a sem opção, desabilitada com o motivo (P31). O grupo não tem `key` da decisão: o `opener` da moldura
+ * sobrevive à mudança, e o Keep o deixa como a decisão vigente (applied-profession).
  */
-export function ProfessionNameBox({ slot, logged, actions, onName, onUndo }: {
-  slot: NameSlot
-  /** O `logged` da decisão da vaga: o formulário do profession-name-again fecha quando ele muda. */
-  logged: number | undefined
-  actions: Actions
-  onName: (text: string, approved: boolean) => Promise<NameRefusal | null>
-  onUndo: () => void
+function TradeBody({ base, titleId, table, chosen, onTrade }: {
+  base: string
+  titleId: string
+  table: TableView
+  chosen: string | null
+  onTrade: (id: string) => void
 }) {
-  const base = slotElementId(slot.key)
-  const title = decisionTitle(toOpenDecision(slot), (id) => id)
-  const { printed } = slot
-  const { draft, setDraft, editing, setEditing, closeEditing, changeButton } = useNameEditing<NameDraft>(slot.decided ? logged : undefined, EMPTY_NAME, actions)
-  const form = editing ?? (printed === undefined && !slot.decided ? draft : null)
-  const update = (next: NameDraft) => (editing !== null ? setEditing(next) : setDraft(next))
-  const solid = slot.decided || printed !== undefined
-
+  const labelId = `${base}-trade`
+  const options = table.trade ?? []
+  const reasonId = (id: string) => `${labelId}-${ids(id)}-reason`
   return (
-    <div id={base} tabIndex={-1} className={`subdecision profession-name${solid ? ' subdecision--decided' : ''}`}>
-      {form ? (
-        <NameForm
-          id={nameFieldId(slot.key)}
-          label={title}
-          help={professionNameHelp(slot.from, printed)}
-          value={form.text}
-          onChange={(text) => {
-            actions.next()
-            update({ ...form, text })
-          }}
-          onUse={(text) => {
-            // profession-name-again: o mesmo texto aparado com a mesma marca fecha sem comando, como "Cancel".
-            if (editing !== null && slot.decided && text.trim() === slot.value && form.approved === (slot.approved === true)) {
-              closeEditing()
-              return Promise.resolve(null)
-            }
-            return onName(text, form.approved)
-          }}
-          onCancel={editing !== null ? closeEditing : undefined}
-          focusOnOpen={editing !== null}
-        >
-          <ApprovalCheckbox
-            id={`${base}-approval`}
-            isSelected={form.approved}
-            onChange={(approved) => {
-              actions.next()
-              update({ ...form, approved })
-            }}
-          />
-        </NameForm>
-      ) : (
-        <>
-          <div id={resultId(slot.key)} tabIndex={-1} className="name-box__result">
-            <p className="typography-label">{title}</p>
-            <p className="typography-body name-box__text">
-              {slot.decided ? slot.value : printed}
-              {slot.decided && printed !== undefined && <span className="typography-meta">{` · ${printed}`}</span>}
-            </p>
-            {!slot.decided && <p className="typography-meta profession-name__note">{PROFESSION_TEXT.printed}</p>}
-            {slot.decided && slot.approved && <p className="typography-meta profession-name__note">{PROFESSION_TEXT.approval}</p>}
-          </div>
-          <div className="name-box__actions">
-            <Button
-              ref={changeButton}
-              className="button-secondary typography-label"
-              onPress={() => {
-                actions.next()
-                setEditing(slot.decided ? { text: slot.value ?? '', approved: slot.approved === true } : EMPTY_NAME)
-              }}
-            >
-              {NAME_TEXT.change}
-            </Button>
-            {slot.decided && (
-              <Button className="button-secondary typography-label" onPress={onUndo}>
-                {NAME_TEXT.undo}
-              </Button>
-            )}
-          </div>
-        </>
-      )}
-      {printed === undefined && <p className="typography-meta profession-name__note">{slot.decided ? DECIDED : LATER}</p>}
-    </div>
-  )
-}
-
-/**
- * A marca do mestre (`checkbox` do `design.md` §4; E13): o `input` oculto do React Aria tem o nome pelo rótulo (C9) e a
- * frase por `aria-describedby`; o `label` desenha a caixa e o anel (`data-focus-ring`, C18). Marcar não grava.
- */
-function ApprovalCheckbox({ id, isSelected, onChange }: { id: string; isSelected: boolean; onChange: (selected: boolean) => void }) {
-  return (
-    <div className="approval">
-      <Checkbox className="checkbox typography-body" isSelected={isSelected} onChange={onChange} aria-describedby={`${id}-help`} data-focus-ring>
-        <span className="checkbox__box" aria-hidden="true">
-          {isSelected && <Check className="icon icon--sm" aria-hidden="true" />}
-        </span>
-        {PROFESSION_TEXT.approval}
-      </Checkbox>
-      <p id={`${id}-help`} className="typography-meta approval__help">
-        {PROFESSION_TEXT.approvalHelp}
+    <div className="trade">
+      <p id={labelId} className="typography-label">
+        {PROFESSION_TEXT.tradeFor}
       </p>
+      <RadioGroup
+        className="segmented-control segmented-control--wrap trade__options"
+        orientation="horizontal"
+        aria-labelledby={`${titleId} ${labelId}`}
+        value={chosen}
+        onChange={(id) => {
+          if (id !== chosen) onTrade(id)
+        }}
+      >
+        {options.map((option) => (
+          <Radio
+            key={option.id}
+            value={option.id}
+            className="segmented-control__segment typography-label"
+            data-focus-ring
+            isDisabled={option.unavailable === true}
+            aria-describedby={option.unavailable ? reasonId(option.id) : undefined}
+          >
+            {tradeText(option.abilities).option}
+          </Radio>
+        ))}
+      </RadioGroup>
+      {options.map(
+        (option) =>
+          option.unavailable && (
+            <p key={option.id} id={reasonId(option.id)} className="typography-meta">
+              {tradeText(option.abilities).unavailable}
+            </p>
+          ),
+      )}
+      <p className="typography-meta">{PROFESSION_TEXT.tradeNote}</p>
     </div>
   )
 }

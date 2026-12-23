@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { DecideResult, Snapshot } from '../../app'
+import type { CharacterSession, DecideResult, Snapshot } from '../../app'
+import type { SlotView } from '../../engine'
 import { NAME_REFUSAL, slotElementId } from './copy'
 
 // Comportamento compartilhado pelos corpos de etapa com vagas que gravam (a Story, FEAT-009 a 012; os cartões das vagas
@@ -54,6 +55,39 @@ export function useClickMark(decisions: Decisions) {
       if (outcome.ok || outcome.reason === 'save-failed') return null
       if (mark.current?.action === action) mark.current = null
       return outcome
+    },
+  }
+}
+
+/**
+ * Os comandos das vagas que uma entrada dá, os mesmos na Story e nos cartões das vagas de profissão: "Use this name" e "Undo
+ * name", no nome de um idioma (ui-design da FEAT-012, name-open e name-undone) e no de uma profissão, com a marca do mestre em
+ * `options` (FEAT-032); e "Undo choice", na leitura opcional.
+ */
+export function useGrantCommands(session: CharacterSession, actions: Actions, { marked, refusal }: ReturnType<typeof useClickMark>) {
+  return {
+    /**
+     * O texto como está; o comando apara. Põe a marca do clique; o foco vai ao bloco do nome quando o snapshot mostra outro
+     * `logged`. Devolve a recusa a mostrar no campo só se nenhuma ação veio depois do clique (name-refused; DEF-006); a
+     * continuação nunca move o foco.
+     */
+    writeName: async (key: string, text: string, options?: { approved: boolean }): Promise<NameRefusal | null> => {
+      const action = actions.next()
+      marked(key, action)
+      const refused = refusal(await (options ? session.write(key, text, options) : session.write(key, text)), action)
+      return refused && (refused.reason === 'empty-text' || refused.reason === 'invalid-value') && actions.isLatest(action) ? refused.reason : null
+    },
+    /** A vaga fica sem decisão: o foco vai ao campo vazio ou, com nome no pacote (printed-name), ao bloco com ele. */
+    undoName: async ({ key, printed }: Extract<SlotView, { kind: 'name' }>) => {
+      const action = actions.next()
+      marked(key, action, printed === undefined ? nameFieldId(key) : resultId(key))
+      refusal(await session.clear(key), action)
+    },
+    /** A leitura opcional fica sem decisão (ui-design da FEAT-032, read-write-optional): o foco vai à caixa da vaga. */
+    undoChoice: async (key: string) => {
+      const action = actions.next()
+      marked(key, action, slotElementId(key))
+      refusal(await session.clear(key), action)
     },
   }
 }

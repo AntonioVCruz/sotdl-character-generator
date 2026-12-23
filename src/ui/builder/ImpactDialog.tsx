@@ -2,25 +2,33 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { Archive, ArchiveRestore, ChevronDown, ChevronUp } from 'lucide-react'
 import { Button, Dialog, Disclosure, DisclosurePanel, Heading, Modal, ModalOverlay } from 'react-aria-components'
 import type { PendingChange } from '../../app'
-import { toOpenDecision, type CharacterView, type ImpactItem, type SlotView, type ValueChange } from '../../engine'
+import { toOpenDecision, type CharacterView, type ImpactItem, type SlotView, type TableResult, type ValueChange } from '../../engine'
 import { DecisionLine } from './DecisionLine'
 import { EffectChips } from './TablesStep'
 import {
   decisionTitle,
   effectDice,
-  effectText,
+  entryChips,
+  entryOf,
   formatModifier,
   formatValue,
-  grantText,
   IMPACT_TEXT,
   impactWording,
+  linkOf,
   partsOf,
+  PROFESSION_TEXT,
+  professionRerollNote,
+  professionSides,
+  professionWording,
   rangeText,
   resultCalc,
   resultParts,
   rollAllWording,
   staysLabel,
   tableDice,
+  tradeIn,
+  tradeText,
+  type ProfessionSide,
 } from './copy'
 import { SourceBadge } from './parts'
 
@@ -68,10 +76,19 @@ function ImpactContent({ pending, nameOf, onKeep, onApply }: {
   const { from, to } =
     rollAll?.length === 1 ? { from: slotIn(impact.before, rollAll[0]), to: slotIn(impact.after, rollAll[0]) } : (impact.change ?? {})
   const slot = from ?? to
+  // As vagas de profissão (ui-design da FEAT-032): o título e as ações falam da vaga raiz, e as colunas mostram as duas
+  // tabelas, também quando a mudança é da filha.
+  const sides = professionSides(impact, slot?.key)
   const wording =
     pending.kind === 'roll-all'
       ? rollAllWording(pending.keys.length, slot ? decisionTitle(toOpenDecision(slot), nameOf) : '')
-      : impactWording(pending.kind, slot, from, to, nameOf)
+      : sides && (pending.kind === 'decide' || pending.kind === 'roll')
+        ? professionWording(pending.kind, !from?.decided, sides)
+        : impactWording(pending.kind, slot, from, to, nameOf)
+  const column = (which: 'from' | 'to') => {
+    const view = which === 'from' ? impact.before : impact.after
+    return sides ? <ProfessionValue side={sides[which]} view={view} nameOf={nameOf} /> : <ColumnValue slot={which === 'from' ? from : to} view={view} nameOf={nameOf} />
+  }
   const tableTitle = (key: string) => {
     const found = slotIn(impact.after, key)
     return found ? decisionTitle(toOpenDecision(found), nameOf) : ''
@@ -102,7 +119,7 @@ function ImpactContent({ pending, nameOf, onKeep, onApply }: {
               ))}
             </div>
           ) : (
-            <ColumnValue slot={from} view={impact.before} nameOf={nameOf} />
+            column('from')
           )}
         </div>
         <div className="impact-dialog__column">
@@ -115,11 +132,13 @@ function ImpactContent({ pending, nameOf, onKeep, onApply }: {
               })}
             </div>
           ) : (
-            <ColumnValue slot={to} view={impact.after} nameOf={nameOf} />
+            column('to')
           )}
         </div>
       </div>
-      {pending.kind === 'roll' && impact.undone && <p className="typography-meta impact-dialog__note">{IMPACT_TEXT.rerollNote}</p>}
+      {pending.kind === 'roll' && impact.undone && (
+        <p className="typography-meta impact-dialog__note">{sides ? professionRerollNote(impact, sides) : IMPACT_TEXT.rerollNote}</p>
+      )}
       <div className="impact-dialog__lists">
         {impact.setAside.length > 0 && (
           <ImpactList id="impact-set-aside" heading={IMPACT_TEXT.setAside} note={IMPACT_TEXT.d40}>
@@ -240,20 +259,9 @@ function ColumnValue({ slot, view, nameOf }: { slot: SlotView | undefined; view:
           </>
         )
       }
-      // A troca (FEAT-032) ganha a coluna dela na T8; nenhuma vaga do conteúdo a tem até a T9.
+      // A troca só existe na vaga raiz de profissão, que tem a coluna dela (`ProfessionValue`).
       if (result.mode === 'traded') return null
-      const entry = slot.table.entries.find((candidate) => candidate.key === result.entry)
-      const chips = entry ? [...entry.effects.map((effect) => effectText(effect)), ...entry.grants.map((grant) => grantText(grant, view.slots))] : []
-      return (
-        <>
-          <p className="impact-dialog__value">
-            <span className="typography-badge">{rangeText(result.entry)}</span>
-            {entry?.entity && <span className="typography-title-sm">{entry.entity.name}</span>}
-          </p>
-          <p className="typography-meta impact-dialog__calc">{result.mode === 'chosen' ? IMPACT_TEXT.chosen : resultCalc(tableDice(slot.table.dice), result)}</p>
-          {chips.length > 0 && <EffectChips texts={chips} />}
-        </>
-      )
+      return <EntryValue slot={slot} result={result} view={view} nameOf={nameOf} />
     }
     case 'roll-effect': {
       const result = slot.result!
@@ -276,4 +284,58 @@ function ColumnValue({ slot, view, nameOf }: { slot: SlotView | undefined; view:
     default:
       return <p className="typography-body">{typeof slot.value === 'number' ? formatValue(slot.value) : String(slot.value)}</p>
   }
+}
+
+type TableSlot = Extract<SlotView, { kind: 'table' }>
+
+/** A entrada de uma tabela numa coluna: a faixa e o nome, o cálculo ou "Chosen", e os chips. */
+function EntryValue({ slot, result, view, nameOf }: {
+  slot: TableSlot
+  result: Extract<TableResult, { entry: string }>
+  view: CharacterView
+  nameOf: (id: string) => string
+}) {
+  const entry = entryOf(slot)
+  const name = entry?.entity?.name ?? linkOf(entry)?.table.name ?? entry?.name
+  const chips = entry ? entryChips(entry, view.slots, nameOf) : []
+  return (
+    <>
+      <p className="impact-dialog__value">
+        <span className="typography-badge">{rangeText(result.entry)}</span>
+        {name !== undefined && <span className="typography-title-sm">{name}</span>}
+      </p>
+      <p className="typography-meta impact-dialog__calc">{result.mode === 'chosen' ? IMPACT_TEXT.chosen : resultCalc(tableDice(slot.table.dice), result)}</p>
+      {chips.length > 0 && <EffectChips texts={chips} />}
+    </>
+  )
+}
+
+/**
+ * Current ou New de uma vaga de profissão (ui-design da FEAT-032, "Current × New"): a raiz e, abaixo, a tabela do tipo; ou a
+ * troca. O nome digitado nunca vem aqui: fica na linha dele, nas listas.
+ */
+function ProfessionValue({ side: { root, entry }, view, nameOf }: { side: ProfessionSide; view: CharacterView; nameOf: (id: string) => string }) {
+  const notDecided = <p className="typography-meta">{IMPACT_TEXT.notDecided}</p>
+  if (!root?.result) return notDecided
+  if (root.result.mode === 'traded') {
+    const trade = tradeIn(root.table, root.result.trade)
+    return (
+      <>
+        <p className="impact-dialog__value">
+          <span className="typography-title-sm">{PROFESSION_TEXT.traded}</span>
+          <SourceBadge provenance={root.table.provenance} />
+        </p>
+        {trade && <p className="typography-meta impact-dialog__mode">{tradeText(trade.abilities).option}</p>}
+      </>
+    )
+  }
+  return (
+    <div className="impact-dialog__tables">
+      {(linkOf(entryOf(root)) ? [root, entry] : [root]).map((slot, index) => (
+        <div key={index} className="impact-dialog__column">
+          {slot?.result && 'entry' in slot.result ? <EntryValue slot={slot} result={slot.result} view={view} nameOf={nameOf} /> : notDecided}
+        </div>
+      ))}
+    </div>
+  )
 }

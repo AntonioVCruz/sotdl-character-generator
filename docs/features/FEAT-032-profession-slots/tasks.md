@@ -37,7 +37,7 @@ Regras para todas: typecheck, lint e `npm test` verdes ao fim de cada tarefa (C8
       Os componentes das vagas, com a grade de faixas, o campo do nome e a marca do mestre, testados com `withProfessionSlots` servido pelo fetch falso.
       Pronto quando: os estados do ui-design dessa parte têm teste (AC-18), com a gravação retida; typecheck e lint verdes; o E2E das features anteriores verde.
 
-- [ ] T8 — Tela: troca, leitura e escrita, Roll all, listas, diálogo e o ofício na Story (design §3.4; `ui-design.md`)
+- [x] T8 — Tela: troca, leitura e escrita, Roll all, listas, diálogo e o ofício na Story (design §3.4; `ui-design.md`)
       Pronto quando: os estados restantes do ui-design têm teste (AC-18), inclusive a vaga e a troca sem opção e o diálogo da profissão e da troca; typecheck e lint verdes; o E2E das features anteriores verde.
 
 - [ ] T9 — Ativar: as vagas no pacote (design §4, §7)

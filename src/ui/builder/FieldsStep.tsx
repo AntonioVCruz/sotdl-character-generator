@@ -11,10 +11,12 @@ import {
   languagesElsewhere,
   pendingIn,
   pendingLanguageText,
+  PROFESSION_TEXT,
   resultOrigin,
 } from './copy'
 import { PendingList } from './FallbackStep'
 import { useActions } from './hooks'
+import { RollAllLine } from './RollAllLine'
 
 type Ready = Extract<Snapshot, { status: 'ready' }>
 type TableSlot = Extract<SlotView, { kind: 'table' }>
@@ -22,7 +24,8 @@ type TableSlot = Extract<SlotView, { kind: 'table' }>
 /**
  * Corpo de uma etapa pela `step.fields` (SCR-WEB-010; ui-design da FEAT-012; D12): um `sheet-field` por campo, na ordem
  * do pacote, e as pendências da própria etapa como no `FallbackStep` (o `language-or-profession` do Human, FEAT-016).
- * Antes dos campos, um cartão por vaga raiz `table` da etapa, na ordem das vagas (ui-design da FEAT-032, SCR-WEB-010).
+ * Antes dos campos, a linha do Roll all e um cartão por vaga raiz `table` da etapa, na ordem das vagas (ui-design da
+ * FEAT-032, SCR-WEB-010).
  * O motor não sabe que é a Professions & languages: a tela sai dos campos e do `kind` e do `source` das vagas, nunca do
  * id nem do nome da etapa.
  */
@@ -37,8 +40,11 @@ export function FieldsStep({ session, snapshot, step, nameOf }: {
   const roots = view.slots.filter((slot): slot is TableSlot => slot.stepId === step.id && slot.kind === 'table' && slot.source === null)
   // As pendências fora dos cartões: nem as raízes nem o que descende delas (`{chave da raiz}=…`), que os cartões mostram.
   const own = pendingIn(step, view.slots).filter((slot) => !roots.some((root) => slot.key === root.key || slot.key.startsWith(`${root.key}=`)))
+  // step-lists: a lista diz que a profissão aparece ao ser nomeada só com um nome obrigatório em aberto nesta etapa.
+  const unnamed = pendingIn(step, view.slots).some((slot) => slot.kind === 'name' && slot.of === 'profession')
   return (
     <>
+      {roots.length > 0 && <RollAllLine session={session} snapshot={snapshot} step={step} actions={actions} nameOf={nameOf} />}
       {roots.length > 0 && (
         <div className="roll-cards">
           {roots.map((root) => (
@@ -57,7 +63,7 @@ export function FieldsStep({ session, snapshot, step, nameOf }: {
       <div className="sheet-fields">
         {(step.fields ?? []).map((field) =>
           field === 'professions' ? (
-            <ProfessionsField key={field} view={view} />
+            <ProfessionsField key={field} view={view} note={unnamed ? FIELD_TEXT.nameFirst : roots.length === 0 ? FIELD_TEXT.professionsLater : undefined} />
           ) : field === 'languages' ? (
             <LanguagesField key={field} id={id} view={view} step={step} nameOf={nameOf} />
           ) : null,
@@ -79,7 +85,8 @@ function SheetField({ id, title, children }: { id: string; title: string; childr
   )
 }
 
-function ProfessionsField({ view }: { view: CharacterView }) {
+/** As profissões que o personagem tem (step-lists; FR-STEP-015): o nome, com o do pacote ao lado; a marca do mestre; a origem. */
+function ProfessionsField({ view, note }: { view: CharacterView; note: string | undefined }) {
   const { professions } = view.summary.gained
   return (
     <SheetField id="field-professions" title={FIELD_TEXT.professions}>
@@ -89,13 +96,17 @@ function ProfessionsField({ view }: { view: CharacterView }) {
         <ul className="sheet-field__list" aria-labelledby="field-professions">
           {professions.map((profession) => (
             <li key={`${profession.origin.key}/${profession.entry}`} className="sheet-field__entry">
-              <span className="typography-body">{profession.name}</span>
+              <span className="typography-body sheet-field__name">
+                {profession.name}
+                {profession.printed !== undefined && <span className="typography-meta">{` · ${profession.printed}`}</span>}
+              </span>
+              {profession.approved && <span className="typography-meta">{PROFESSION_TEXT.approval}</span>}
               <span className="typography-caption sheet-field__origin">{resultOrigin(profession.origin)}</span>
             </li>
           ))}
         </ul>
       )}
-      <p className="typography-meta sheet-field__later">{FIELD_TEXT.professionsLater}</p>
+      {note !== undefined && <p className="typography-meta sheet-field__later">{note}</p>}
     </SheetField>
   )
 }

@@ -12,7 +12,7 @@ export function DecisionLine({ parts, dependsOn }: { parts: LineParts; dependsOn
       {parts.text === undefined ? (
         <span>
           <span className="typography-body">{`${parts.title}: `}</span>
-          <span className="typography-badge">{parts.value}</span>
+          <span className="typography-badge decision-line__value">{parts.value}</span>
           {parts.mode && <span className="typography-meta">{` · ${parts.mode}`}</span>}
         </span>
       ) : (

@@ -3568,3 +3568,882 @@ describe('Professions & languages: profession slots with Roll, Choose and the na
     expect(document.activeElement).toBe(block(P1_NAME))
   })
 })
+
+// FEAT-032 T8 (SCR-WEB-010, SCR-WEB-007 e a moldura; ui-design da FEAT-032): a troca, a leitura e a escrita, o Roll all da
+// etapa, as listas, o diálogo e as linhas de decisão. O pacote com as vagas é servido só nestes testes, como na T7; os nomes de
+// profissão são inventados (P22), e os dados saem de uma sequência fixa (C13).
+describe('Professions & languages: trades, languages, Roll all, lists and dialogs (FEAT-032 T8)', () => {
+  const SERVED = '/packs/sotdl.core.json'
+  const WITH_SLOTS = withProfessionSlots(corePack)
+  afterEach(() => {
+    cleanup()
+    files[SERVED] = corePack
+  })
+
+  const CORE = 'sotdl.core'
+  const P1 = 'profession-1'
+  const P2 = 'profession-2'
+  const P1_CRIMINAL = `${P1}=3/profession`
+  const P1_NAME = `${P1_CRIMINAL}=7/name`
+  const P1_ACADEMIC = `${P1}=1/profession`
+  const P1_ACADEMIC_LANGUAGE = `${P1}=1/language`
+  const P1_RELIGIOUS = `${P1}=5/profession`
+  const P1_SPEAK = `${P1}=speak/language`
+  const P1_SPEAK_NAME = `${P1_SPEAK}=secret-language/name`
+  const P1_READ = `${P1}=read/language`
+  const P2_READ = `${P2}=read/language`
+  const P2_CRIMINAL = `${P2}=3/profession`
+  const P2_RELIGIOUS = `${P2}=5/profession`
+  const BACKGROUND = 'ancestry=dwarf/background'
+  const BACKGROUND_LANGUAGE = `${BACKGROUND}=13/language`
+  const BACKGROUND_NAME = `${BACKGROUND_LANGUAGE}=secret-language/name`
+  const NAMED = "Thieves' Hand"
+  const MARK = 'Renamed with GM approval'
+  const NOT_DECIDED = 'Not decided yet. Nothing else waits for it.'
+  const LATER = 'Or decide later: it stays in Open decisions.'
+  const NOTHING = 'Nothing left to roll in this step.'
+  const SPEAK = 'Speak a new language'
+  const READ = 'Read one you speak'
+  const EXTRA = 'Extra language'
+  const TO_READ = 'Language to read'
+  const TO_READ_WRITE = 'Language to read and write'
+  const NO_READING = 'You can already read every language you speak.'
+  const FIRST = 'A profession shows up here once you name it.'
+  // As quatro notas da rerrolagem (by-profession-reroll).
+  const NOTE_ENTRY = "Whichever result you don't use goes to the log as undone. It isn't set aside."
+  const NOTE_SAME =
+    "The d6 landed on the same type, so the d20 was rolled again. Whichever results you don't use go to the log as undone: they aren't set aside and won't come back."
+  const noteBack = (noun: string) =>
+    `The d6 landed on a type you had before, so its profession comes back and the d20 wasn't rolled. Whichever you don't use, the new d6 result or the ${noun} you have now, goes to the log as undone.`
+  const noteOther = (noun: string) => `Rolls you don't use go to the log as undone, not set aside. If you apply them, the ${noun} they replace goes there instead.`
+
+  function person(decisions: Record<string, unknown> = {}, ancestry = 'ancestry:dwarf') {
+    const document = stored({ ancestry }, [CORE])
+    return { ...document, decisions: { ...document.decisions, ...decisions } }
+  }
+  const chosen = (value: string) => ({ mode: 'chosen', value, book: CORE })
+  const rolled = (entry: string, face: number) => ({ mode: 'rolled', dice: [face], modifier: 0, total: face, entry, rolls: 1, book: CORE })
+  const written = (text: string, approved = false) => ({ mode: 'written', text, ...(approved && { approved: true }) })
+  const language = (id: string) => ({ mode: 'chosen', value: `language:${id}` })
+  /** A leitura de um idioma de nome digitado: o idioma e o nome. */
+  const reading = (name: string) => ({ mode: 'chosen', value: { language: 'language:secret-language', name } })
+  const trade = (id: 'speak' | 'read') => ({ mode: 'chosen', value: { trade: id } })
+  const suspended = <T extends object>(decision: T) => ({ ...decision, setAside: true })
+  /** A Profession 1 em Criminal 7: escolhida, ou rolada (d6 = 3, d20 = 7); com o nome, se dado. */
+  const criminal7 = (how: 'chosen' | 'rolled' = 'chosen', name?: string) => ({
+    [P1]: how === 'chosen' ? chosen('3') : rolled('3', 3),
+    [P1_CRIMINAL]: how === 'chosen' ? chosen('7') : rolled('7', 7),
+    ...(name !== undefined && { [P1_NAME]: written(name) }),
+  })
+  /** A Background 13 com o Secret Language e o nome: um idioma falado de nome digitado. */
+  const secret = (name = NAMED) => ({ [BACKGROUND]: chosen('13'), [BACKGROUND_LANGUAGE]: language('secret-language'), [BACKGROUND_NAME]: written(name) })
+
+  async function slotsStep(options: Parameters<typeof setup>[0], pack: unknown = WITH_SLOTS) {
+    files[SERVED] = pack
+    const result = setup(options)
+    render(<Builder route={{ id: 'c1', step: 'professions-languages' }} />)
+    await screen.findByRole('region', { name: 'Profession 1' })
+    return result
+  }
+
+  const main = () => screen.getByRole('main')
+  const aside = () => screen.getByRole('complementary', { name: 'Summary' })
+  const region = (n = 1) => screen.getByRole('region', { name: `Profession ${n}` })
+  const segment = (name: string, n = 1) =>
+    within(within(region(n)).getByRole('radiogroup', { name: `Profession ${n}` })).getByRole('radio', { name }) as HTMLInputElement
+  const types = (n = 1) => within(region(n)).getByRole('radiogroup', { name: `Profession ${n} Choose a type.` })
+  const typeRadio = (name: string, n = 1) => within(types(n)).getByRole('radio', { name }) as HTMLInputElement
+  const entryRadio = (table: string, name: string, n = 1) =>
+    within(within(region(n)).getByRole('radiogroup', { name: `Profession ${n} Choose a result from ${table}.` })).getByRole('radio', { name }) as HTMLInputElement
+  const trades = (n = 1) => within(region(n)).getByRole('radiogroup', { name: `Profession ${n} Trade this profession for:` })
+  const tradeRadio = (name: string, n = 1) => within(trades(n)).getByRole('radio', { name }) as HTMLInputElement
+  const button = (name: string, n = 1) => within(region(n)).getByRole('button', { name })
+  const texts = (scope: Element, selector: string) => [...scope.querySelectorAll(selector)].map((element) => element.textContent)
+  const block = (key: string) => document.getElementById(`${slotElementId(key)}-result`)!
+  const box = (key: string) => document.getElementById(slotElementId(key))!
+  /**
+   * A opção de uma caixa de idioma, pelo nome mostrado ("Elvish", "Thieves' Hand · Secret Language"). O nome acessível que o
+   * jsdom calcula apara cada `span`, então o espaço antes do ponto some; no navegador ele fica.
+   */
+  const option = (key: string, name: string) =>
+    within(box(key)).getByRole('radio', { name: `${name.replace(' · ', '· ')} CORE p.10` }) as HTMLInputElement
+  const options = (key: string) => within(box(key)).getAllByRole('radio') as HTMLInputElement[]
+  const checked = (radios: HTMLInputElement[]) => radios.filter((radio) => radio.checked)
+  const labels = (radios: HTMLInputElement[]) => radios.map((radio) => radio.closest('label')!.textContent)
+  const counters = () => main().querySelector('.step-header__counters')!.textContent
+  const field = (title: string) => within(main()).getByRole('region', { name: title })
+  const list = (title: string) => items(within(field(title)).getByRole('list', { name: title }))
+  const column = (dialog: HTMLElement, name: string) => within(dialog).getByRole('heading', { level: 3, name }).parentElement!
+  const heading = (dialog: HTMLElement) => within(dialog).getByRole('heading', { level: 2 }).textContent
+  const actions = (dialog: HTMLElement) => texts(dialog, '.dialog__actions button')
+  const listed = (dialog: HTMLElement, name: string) => {
+    const found = within(dialog).queryByRole('list', { name })
+    return found ? items(found) : []
+  }
+  const press = async (dialog: HTMLElement, name: string) => {
+    await userEvent.click(within(dialog).getByRole('button', { name }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  }
+  const pick = (radio: HTMLInputElement) => userEvent.click(radio.closest('label')!)
+  const focusOn = (element: () => Element | null) => vi.waitFor(() => expect(document.activeElement).toBe(element()))
+
+  describe('trades and language boxes', () => {
+    it('FR-STEP-017, FR-DEC-018, NFR-REL-001 (slot-trade): the Trade segment has the two trades from the table, none marked; choosing one decides on the click, before the save ends, with the focus on its radio and the same group; the marked one calls no command; the result says "Traded for a language", and Roll has only "Roll d6 + d20"', async () => {
+      const { session, control, saved } = await slotsStep({ document: person(), holdSave: true })
+      const decide = vi.spyOn(session, 'decide')
+      await userEvent.click(segment('Trade for a language'))
+      const group = trades()
+      expect(group.className).toBe('segmented-control segmented-control--wrap trade__options')
+      const radios = within(group).getAllByRole('radio') as HTMLInputElement[]
+      expect(labels(radios)).toEqual([SPEAK, READ])
+      expect(radios.some((radio) => radio.checked || radio.disabled || radio.hasAttribute('aria-describedby'))).toBe(false)
+      expect(radios.every((radio) => radio.closest('label')!.hasAttribute('data-focus-ring'))).toBe(true)
+      expect(within(region()).getByText('Neither one lets you write it.')).toBeTruthy()
+      expect(within(region()).getByText(NOT_DECIDED)).toBeTruthy()
+
+      await pick(tradeRadio(SPEAK))
+      expect(decide).toHaveBeenCalledWith(P1, { trade: 'speak' })
+      expect(trades()).toBe(group)
+      expect(tradeRadio(SPEAK).checked).toBe(true)
+      expect(block(P1).textContent).toBe('Traded for a languageSpeak a new language · CORE p.23')
+      expect(block(P1).querySelector('.roll-value')).toBeNull()
+      expect(within(region()).queryByText(NOT_DECIDED)).toBeNull()
+      expect(within(box(P1_SPEAK)).getByRole('radiogroup', { name: EXTRA })).toBeTruthy()
+      expect(counters()).toBe('1 of 3 decided2 open')
+      expect(saved).toEqual([])
+      await nextFrame()
+      expect(document.activeElement).toBe(tradeRadio(SPEAK))
+
+      await pick(tradeRadio(SPEAK))
+      expect(decide).toHaveBeenCalledTimes(1)
+      control.release()
+      await storySettled(session, saved, 1)
+      expect(saved[0].decisions[P1]).toMatchObject({ mode: 'chosen', value: { trade: 'speak' } })
+      expect(document.activeElement).toBe(tradeRadio(SPEAK))
+
+      // De uma troca à outra sem idioma decidido: direto.
+      await pick(tradeRadio(READ))
+      expect(decide).toHaveBeenLastCalledWith(P1, { trade: 'read' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(block(P1).textContent).toBe('Traded for a languageRead one you speak · CORE p.23')
+
+      await userEvent.click(segment('Roll'))
+      expect(button('Roll d6 + d20').className).toBe('button-secondary typography-label')
+      expect(within(region()).queryByRole('button', { name: /d20$/, hidden: false })).toBe(button('Roll d6 + d20'))
+      expect(within(region()).queryByText(/keeps/)).toBeNull()
+      expect(block(P1).textContent).toContain('Traded for a language')
+    })
+
+    it('FR-STEP-017, FR-DEC-013 (slot-trade): with Common Tongue read through Profession 1, Profession 2 has nothing to read: "Read one you speak" is disabled, with the reason linked, and calls no command', async () => {
+      const { session } = await slotsStep({ document: person({ [P1]: trade('read'), [P1_READ]: language('common-tongue') }) })
+      const decide = vi.spyOn(session, 'decide')
+      await userEvent.click(segment('Trade for a language', 2))
+      expect(tradeRadio(READ, 2).disabled).toBe(true)
+      expect(describedBy(tradeRadio(READ, 2))).toEqual([NO_READING])
+      expect(within(region(2)).getByText(NO_READING)).toBeTruthy()
+      expect(tradeRadio(SPEAK, 2).disabled).toBe(false)
+      expect(tradeRadio(SPEAK, 2).hasAttribute('aria-describedby')).toBe(false)
+      await pick(tradeRadio(READ, 2))
+      expect(decide).not.toHaveBeenCalled()
+      // Na Profession 1, a troca vigente não fica desabilitada pelo que ela mesma deu.
+      expect(tradeRadio(READ).checked).toBe(true)
+      expect(tradeRadio(READ).disabled).toBe(false)
+    })
+
+    it('FR-STEP-017, FR-DEC-013 (slot-trade): with a pack that has only the languages the Dwarf speaks, "Speak a new language" is disabled with its reason', async () => {
+      // No core isto não acontece: um idioma de nome digitado nunca fica bloqueado. Cópia do pacote só com os dois que o Dwarf fala.
+      const pack = structuredClone(WITH_SLOTS) as { components: { items: { id: string }[] }[] }
+      const spoken = ['language:common-tongue', 'language:dwarfish']
+      for (const component of pack.components) component.items = component.items.filter(({ id }) => !id.startsWith('language:') || spoken.includes(id))
+      await slotsStep({ document: person() }, pack)
+      await userEvent.click(segment('Trade for a language'))
+      expect(tradeRadio(SPEAK).disabled).toBe(true)
+      expect(describedBy(tradeRadio(SPEAK))).toEqual(['You already speak every language listed here.'])
+      expect(tradeRadio(READ).disabled).toBe(false)
+    })
+
+    it('FR-STEP-017, FR-DEC-013, FR-DEC-009, NFR-REL-001 (trade-language, speak): the Extra language box disables the languages already spoken, decides on the click before the save ends, and a typed language opens its name in the same box, without the GM mark', async () => {
+      const { session, control, saved } = await slotsStep({ document: person({ [P1]: trade('speak') }), holdSave: true })
+      const decide = vi.spyOn(session, 'decide')
+      const write = vi.spyOn(session, 'write')
+      expect(segment('Trade for a language').checked).toBe(true)
+      expect(box(P1_SPEAK).className).toBe('subdecision language-box')
+      expect(within(box(P1_SPEAK)).getByText(LATER)).toBeTruthy()
+      expect(options(P1_SPEAK).filter((radio) => radio.disabled).map((radio) => describedBy(radio))).toEqual([['already yours'], ['already yours']])
+      expect([option(P1_SPEAK, 'Common Tongue').disabled, option(P1_SPEAK, 'Dwarfish').disabled]).toEqual([true, true])
+
+      await pick(option(P1_SPEAK, 'Elvish'))
+      expect(decide).toHaveBeenCalledWith(P1_SPEAK, 'language:elvish')
+      expect(checked(options(P1_SPEAK))).toEqual([option(P1_SPEAK, 'Elvish')])
+      expect(box(P1_SPEAK).className).toBe('subdecision language-box subdecision--decided')
+      expect(within(box(P1_SPEAK)).getByText('Decided.')).toBeTruthy()
+      expect(list('Languages')).toContain('ElvishSpeakTrade of Profession 1')
+      expect(saved).toEqual([])
+      await nextFrame()
+      expect(document.activeElement).toBe(option(P1_SPEAK, 'Elvish'))
+
+      await pick(option(P1_SPEAK, 'Secret Language'))
+      expect(within(box(P1_SPEAK)).queryByRole('checkbox')).toBeNull()
+      await userEvent.type(within(box(P1_SPEAK)).getByRole('textbox', { name: 'Secret Language name' }), NAMED)
+      await userEvent.click(button('Use this name'))
+      expect(write).toHaveBeenCalledWith(P1_SPEAK_NAME, NAMED)
+      expect(block(P1_SPEAK_NAME).textContent).toBe(`Secret Language name${NAMED}`)
+      expect(list('Languages')).toContain(`${NAMED} · Secret LanguageSpeakTrade of Profession 1`)
+      await nextFrame()
+      expect(document.activeElement).toBe(block(P1_SPEAK_NAME))
+
+      await userEvent.click(button('Undo name'))
+      await nextFrame()
+      expect(document.activeElement).toBe(within(box(P1_SPEAK)).getByRole('textbox', { name: 'Secret Language name' }))
+      control.release()
+      await act(async () => {})
+    })
+
+    it('FR-STEP-017, FR-DEC-013, NFR-REL-001 (trade-language, read): the grid disables what is not spoken ("you don\'t speak it") and what is already read ("already yours"); two names of the same language are two options, only the chosen one is marked, and the command gets the language with the name', async () => {
+      // Nomes que um id sanitizado confundiria: só a pontuação muda.
+      const [first, second] = ['Owl: Cant', 'Owl; Cant']
+      const { session, control, saved } = await slotsStep({
+        document: person({ ...secret(first), [P1]: trade('speak'), [P1_SPEAK]: language('secret-language'), [P1_SPEAK_NAME]: written(second), [P2]: trade('read') }),
+        holdSave: true,
+      })
+      const decide = vi.spyOn(session, 'decide')
+      const group = within(box(P2_READ)).getByRole('radiogroup', { name: TO_READ })
+      expect(option(P2_READ, 'Common Tongue').disabled).toBe(false)
+      expect(option(P2_READ, 'Dwarfish').disabled).toBe(true)
+      expect(describedBy(option(P2_READ, 'Dwarfish'))).toEqual(['already yours'])
+      expect(option(P2_READ, 'Elvish').disabled).toBe(true)
+      expect(describedBy(option(P2_READ, 'Elvish'))).toEqual(["you don't speak it"])
+      expect(option(P2_READ, 'Elvish').closest('label')!.textContent).toBe("ElvishCORE p.10 · you don't speak it")
+      const names = [`${first} · Secret Language`, `${second} · Secret Language`]
+      expect(labels(options(P2_READ)).filter((label) => label!.includes('Cant')).sort()).toEqual(names.map((name) => `${name}CORE p.10`).sort())
+      // Cada opção com o seu valor e os seus ids no DOM.
+      expect(new Set(options(P2_READ).map((radio) => radio.value)).size).toBe(options(P2_READ).length)
+      const ids = [...group.querySelectorAll('[id]')].map((element) => element.id)
+      expect(new Set(ids).size).toBe(ids.length)
+
+      await pick(option(P2_READ, names[1]))
+      expect(decide).toHaveBeenCalledWith(P2_READ, { language: 'language:secret-language', name: second })
+      expect(checked(options(P2_READ))).toEqual([option(P2_READ, names[1])])
+      expect(option(P2_READ, names[1]).closest('label')!.querySelector('svg')).toBeTruthy()
+      expect(option(P2_READ, names[0]).closest('label')!.querySelector('svg')).toBeNull()
+      expect(within(box(P2_READ)).getByText('Decided.')).toBeTruthy()
+      expect(list('Languages')).toContain(`${second} · Secret LanguageSpeak and readTrade of Profession 1 (speak), Trade of Profession 2 (read)`)
+      expect(saved).toEqual([])
+      await nextFrame()
+      expect(document.activeElement).toBe(option(P2_READ, names[1]))
+      await pick(option(P2_READ, names[1]))
+      expect(decide).toHaveBeenCalledTimes(1)
+
+      // Um nome para o outro: o mesmo id de idioma, e ainda assim outra opção.
+      await pick(option(P2_READ, names[0]))
+      expect(decide).toHaveBeenLastCalledWith(P2_READ, { language: 'language:secret-language', name: first })
+      expect(checked(options(P2_READ))).toEqual([option(P2_READ, names[0])])
+      control.release()
+      await act(async () => {})
+    })
+
+    it('FR-DEC-010, FR-DEC-011, FR-DEC-013, NFR-REL-001 (read-write-open): the type 1 has the chip on the type line and the Religious 1–2 on the entry line; the box comes below the name, asks "Language to read and write", and choosing decides before the save ends', async () => {
+      const { session, control, saved } = await slotsStep({
+        document: person({ [P1]: chosen('1'), [P1_ACADEMIC]: chosen('4'), [P2]: chosen('5'), [P2_RELIGIOUS]: chosen('1-2') }),
+        holdSave: true,
+      })
+      const decide = vi.spyOn(session, 'decide')
+      expect(texts(block(P1), '.effect-chip')).toEqual(['Read and write (choose)'])
+      expect(block(P1_ACADEMIC).querySelector('.effect-chip')).toBeNull()
+      expect(texts(block(P2_RELIGIOUS), '.effect-chip')).toEqual(['Read and write (choose)'])
+      const name = within(region()).getByRole('textbox', { name: 'Profession 1 name' })
+      expect(name.compareDocumentPosition(box(P1_ACADEMIC_LANGUAGE)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(box(P1_ACADEMIC_LANGUAGE).className).toBe('subdecision language-box')
+      expect(within(box(P1_ACADEMIC_LANGUAGE)).getByRole('radiogroup', { name: TO_READ_WRITE })).toBeTruthy()
+      expect(within(box(P1_ACADEMIC_LANGUAGE)).getByText(LATER)).toBeTruthy()
+
+      await pick(option(P1_ACADEMIC_LANGUAGE, 'Common Tongue'))
+      expect(decide).toHaveBeenCalledWith(P1_ACADEMIC_LANGUAGE, 'language:common-tongue')
+      expect(texts(block(P1), '.effect-chip')).toEqual(['Read and write (Common Tongue)'])
+      expect(box(P1_ACADEMIC_LANGUAGE).className).toBe('subdecision language-box subdecision--decided')
+      expect(within(box(P1_ACADEMIC_LANGUAGE)).getByText('Decided.')).toBeTruthy()
+      expect(list('Languages')[0]).toBe('Common TongueSpeak, read and writeDwarf (speak), Profession Types 1 (read, write)')
+      expect(saved).toEqual([])
+      await nextFrame()
+      expect(document.activeElement).toBe(option(P1_ACADEMIC_LANGUAGE, 'Common Tongue'))
+      control.release()
+      await storySettled(session, saved, 1)
+    })
+
+    it('FR-DEC-010, FR-DEC-011 (read-write-open): on a typed language the chip has the language, never the typed name', async () => {
+      await slotsStep({ document: person({ ...secret(), [P1]: chosen('5'), [P1_RELIGIOUS]: chosen('1-2'), [`${P1_RELIGIOUS}=1-2/language`]: reading(NAMED) }) })
+      expect(texts(block(P1_RELIGIOUS), '.effect-chip')).toEqual(['Read and write (Secret Language)'])
+      expect(checked(options(`${P1_RELIGIOUS}=1-2/language`))).toEqual([option(`${P1_RELIGIOUS}=1-2/language`, `${NAMED} · Secret Language`)])
+    })
+
+    it('FR-DEC-010, FR-DEC-011, FR-FLOW-009 (read-write-unavailable): with nothing left to read and write, the box is solid with only the question and the reason, out of the counters and of Open decisions; a trade for reading with nothing to read says so; a new language brings the grid back', async () => {
+      const P2_LANGUAGE = `${P2_RELIGIOUS}=1-2/language`
+      const decided = { [P1]: chosen('1'), [P1_ACADEMIC]: chosen('4'), [P1_ACADEMIC_LANGUAGE]: language('common-tongue'), [P2]: chosen('5'), [P2_RELIGIOUS]: chosen('1-2') }
+      await slotsStep({ document: person(decided) })
+      expect(box(P2_LANGUAGE).className).toBe('subdecision language-box subdecision--decided')
+      expect(box(P2_LANGUAGE).textContent).toBe(`${TO_READ_WRITE}You can already read and write every language you speak, so there's nothing to choose here.`)
+      expect(within(box(P2_LANGUAGE)).queryByRole('radiogroup')).toBeNull()
+      expect(texts(block(P2_RELIGIOUS), '.effect-chip')).toEqual(['Read and write (nothing to choose)'])
+      // Contam as duas raízes, as duas entradas, os dois nomes e a leitura do tipo 1; a vaga sem opção, não.
+      expect(counters()).toBe('5 of 7 decided2 open')
+      expect(within(aside()).queryByRole('link', { name: new RegExp(`^${TO_READ_WRITE}`) })).toBeNull()
+      cleanup()
+
+      await slotsStep({ document: person({ ...decided, [P2]: trade('read') }) })
+      expect(box(P2_READ).textContent).toBe(`${TO_READ}You can already read every language you speak, so there's nothing to choose here.`)
+      cleanup()
+
+      await slotsStep({ document: person({ ...decided, [BACKGROUND]: chosen('13'), [BACKGROUND_LANGUAGE]: language('elvish') }) })
+      expect(within(box(P2_LANGUAGE)).getByRole('radiogroup', { name: TO_READ_WRITE })).toBeTruthy()
+      expect(option(P2_LANGUAGE, 'Elvish').disabled).toBe(false)
+      expect(texts(block(P2_RELIGIOUS), '.effect-chip')).toEqual(['Read and write (choose)'])
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('FR-DEC-010, FR-DEC-011, FR-FLOW-009, NFR-REL-001 (read-write-optional): the Common 4 has a solid box with its condition and page, out of the counters; "Undo choice" shows only with a decision, clears it before the save ends, and the focus goes to the box', async () => {
+      const P1_FOUR = `${P1}=2/profession`
+      const OPTIONAL = `${P1_FOUR}=4/language`
+      const { session, control, saved } = await slotsStep({ document: person({ [P1]: chosen('2'), [P1_FOUR]: chosen('4') }), holdSave: true })
+      const clear = vi.spyOn(session, 'clear')
+      expect(box(OPTIONAL).className).toBe('subdecision language-box subdecision--decided')
+      expect(texts(box(OPTIONAL), '.language-box__note')).toEqual([
+        "Optional. Only some specialties of this entry give you this. Check yours in the book, and leave this empty if it doesn't. CORE p.24",
+      ])
+      expect(within(box(OPTIONAL)).queryByText(LATER)).toBeNull()
+      expect(within(box(OPTIONAL)).queryByRole('button')).toBeNull()
+      expect(texts(block(P1_FOUR), '.effect-chip')).toEqual(['Read and write (optional)'])
+      expect(counters()).toBe('2 of 4 decided2 open')
+
+      await pick(option(OPTIONAL, 'Common Tongue'))
+      expect(texts(block(P1_FOUR), '.effect-chip')).toEqual(['Read and write (Common Tongue)'])
+      expect(within(box(OPTIONAL)).queryByText('Decided.')).toBeNull()
+      expect(counters()).toBe('2 of 4 decided2 open')
+      expect(within(box(OPTIONAL)).getByRole('button', { name: 'Undo choice' }).className).toBe('button-secondary typography-label')
+
+      await userEvent.click(within(box(OPTIONAL)).getByRole('button', { name: 'Undo choice' }))
+      expect(clear).toHaveBeenCalledWith(OPTIONAL)
+      expect(checked(options(OPTIONAL))).toEqual([])
+      expect(within(box(OPTIONAL)).queryByRole('button')).toBeNull()
+      expect(saved).toEqual([])
+      await nextFrame()
+      expect(document.activeElement).toBe(box(OPTIONAL))
+      control.release()
+      await act(async () => {})
+    })
+
+    it('FR-DEC-013, FR-DEC-011 (reading-kept): a reading of a language no longer spoken stays marked and disabled, with the reason and its own footer; the other options can be chosen; a typed one is named as it was saved', async () => {
+      await slotsStep({ document: person({ [P1]: trade('read'), [P1_READ]: language('elvish'), [P2]: trade('read'), [P2_READ]: reading(NAMED) }) })
+      expect(checked(options(P1_READ))).toEqual([option(P1_READ, 'Elvish')])
+      expect(option(P1_READ, 'Elvish').disabled).toBe(true)
+      expect(describedBy(option(P1_READ, 'Elvish'))).toEqual(["you don't speak it"])
+      expect(texts(box(P1_READ), '.language-box__note')).toEqual(['You no longer speak Elvish, but this choice still counts.'])
+      expect(box(P1_READ).className).toBe('subdecision language-box subdecision--decided')
+      expect(option(P1_READ, 'Common Tongue').disabled).toBe(false)
+
+      expect(checked(options(P2_READ))).toEqual([option(P2_READ, `${NAMED} · Secret Language`)])
+      expect(option(P2_READ, `${NAMED} · Secret Language`).disabled).toBe(true)
+      expect(texts(box(P2_READ), '.language-box__note')).toEqual([`You no longer speak ${NAMED}, but this choice still counts.`])
+    })
+  })
+
+  describe('Roll all, lists and Open decisions', () => {
+    const rollAll = () => main().querySelector<HTMLButtonElement>('.roll-all button')!
+    const status = () => main().querySelector('.roll-all [role="status"]')!.textContent
+
+    it('FR-DEC-023, FR-DEC-010, NFR-REL-001, NFR-ACC-001 (step-roll-all): the line is first in the step; one click rolls both professions, before the save ends, announces one line per slot and what is still open, and takes the focus to the reason', async () => {
+      const { session, control, saved } = await slotsStep({ document: person(), holdSave: true, random: sequence([4, 2, 9, 6]) })
+      expect(rollAll().closest('.roll-all')!.compareDocumentPosition(region()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(rollAll().textContent).toBe('Roll all undecided · 2')
+      expect(rollAll().className).toBe('button-secondary typography-label')
+      expect(status()).toBe('')
+      await userEvent.click(rollAll())
+      expect(status()).toBe(
+        'Rolled 2 professions. Profession 1: Religious Professions 9–10. Profession 2: Criminal Professions 7. Still open in this step: Profession 1 name, Language to read and write (Profession 1), Profession 2 name.',
+      )
+      expect(texts(block(P1), '.roll-value__total')).toEqual(['5', '10'])
+      expect(texts(block(P2), '.roll-value__total')).toEqual(['3', '7'])
+      expect(rollAll().textContent).toBe('Roll all undecided')
+      expect(rollAll().disabled).toBe(true)
+      expect(describedBy(rollAll())).toEqual([NOTHING])
+      expect(saved).toEqual([])
+      await nextFrame()
+      expect(document.activeElement).toBe(within(main()).getByText(NOTHING))
+      control.release()
+      await storySettled(session, saved, 1)
+      expect(document.activeElement).toBe(within(main()).getByText(NOTHING))
+    })
+
+    it('FR-DEC-023, FR-CHAR-010 (step-roll-all): with one slot traded, it rolls and announces only the other; a failed save keeps the results with the frame alert; with both slots decided or traded, the button is disabled with the reason', async () => {
+      const { control } = await slotsStep({ document: person({ [P1]: trade('speak') }), failSave: true, holdSave: true, random: sequence([2, 6]) })
+      expect(rollAll().textContent).toBe('Roll all undecided · 1')
+      await userEvent.click(rollAll())
+      expect(status()).toBe('Rolled 1 profession. Profession 2: Criminal Professions 7. Still open in this step: Extra language (Profession 1), Profession 2 name.')
+      control.release()
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Your last choice wasn't saved/)
+      expect(texts(block(P2), '.roll-value__total')).toEqual(['3', '7'])
+      expect(document.activeElement).toBe(within(main()).getByText(NOTHING))
+      cleanup()
+
+      await slotsStep({ document: person({ [P1]: trade('speak'), [P2]: trade('read') }) })
+      expect(rollAll().disabled).toBe(true)
+      expect(within(main()).getByText(NOTHING).getAttribute('tabindex')).toBe('-1')
+    })
+
+    it('FR-DEC-023, FR-CHG-009, FR-CHG-018 (step-roll-all, by-roll-all): when the rolls bring a set-aside name back, the dialog has one line per rolled table with the new titles; Keep saves nothing and gives the button the focus back; Apply shows the results with the focus on the reason', async () => {
+      const document = person({ [P1_NAME]: suspended(written('Bell-counter')) })
+      const { session, repository } = await slotsStep({ document, random: sequence([2, 3, 6, 0]) })
+      await userEvent.click(rollAll())
+      let dialog = await screen.findByRole('dialog')
+      const rows = (name: string) => texts(column(dialog, name), '.impact-dialog__rows > p')
+      const keys = (session.getSnapshot() as unknown as { pending: { keys: string[] } }).pending.keys
+      expect(keys).toEqual([P1, P1_CRIMINAL, P2, `${P2}=4/profession`])
+      expect(rows('New')).toEqual([
+        'Profession 1: 3 Criminal Professions · rolled',
+        'Criminal Professions: 7 · rolled',
+        'Profession 2: 4 Martial Professions · rolled',
+        'Martial Professions: 1 · rolled',
+      ])
+      expect(rows('Current')).toEqual(['Profession 1', 'Criminal Professions', 'Profession 2', 'Martial Professions'].map((title) => `${title}: Not decided yet.`))
+      expect(listed(dialog, 'Will be restored')).toEqual(['Profession 1 nameBell-counterdepends on Criminal Professions'])
+      await press(dialog, actions(dialog)[0]!)
+      await focusOn(rollAll)
+      expect(repository.save).not.toHaveBeenCalled()
+      cleanup()
+
+      await slotsStep({ document, random: sequence([2, 3, 6, 0]) })
+      await userEvent.click(rollAll())
+      dialog = await screen.findByRole('dialog')
+      await press(dialog, actions(dialog)[1]!)
+      expect(block(P1_NAME).textContent).toBe('Profession 1 nameBell-counter')
+      await focusOn(() => within(main()).getByText(NOTHING))
+    })
+
+    it('FR-STEP-015, FR-STEP-019, FR-STEP-020 (step-lists): Professions has the name with the pack name next to it, the GM mark and the origin; the note on naming shows only while a required name of the step is open, and the provisional text is gone', async () => {
+      await slotsStep({ document: person() })
+      expect(field('Professions').textContent).toBe('ProfessionsNone yet.')
+      cleanup()
+
+      await slotsStep({ document: person({ ...criminal7(), [BACKGROUND]: chosen('12'), [`${BACKGROUND}=12/profession`]: written('Lamp-mender') }) })
+      expect(list('Professions')).toEqual(['Lamp-mender · ArtisanDwarf Background 12'])
+      expect(within(field('Professions')).getByText(FIRST)).toBeTruthy()
+      expect(field('Professions').textContent).not.toContain("Rolling or choosing your two starting professions isn't available yet.")
+      cleanup()
+
+      await slotsStep({
+        document: person({ ...criminal7(), [P1_NAME]: written('Bell-counter', true), [P2]: chosen('3'), [P2_CRIMINAL]: chosen('8'), [`${P2_CRIMINAL}=8/name`]: written('Fog-seller') }),
+      })
+      expect(list('Professions')).toEqual([`Bell-counter${MARK}Criminal Professions 7`, 'Fog-sellerCriminal Professions 8'])
+      expect(within(field('Professions')).queryByText(FIRST)).toBeNull()
+    })
+
+    it('FR-FLOW-010, FR-FLOW-011 (open-decision-labels-professions): the languages of a slot are in "Professions & languages · Profession 1", by what they give, and the other-step lines of the Languages list leave the profession names out', async () => {
+      const link = (title: string) => within(aside()).queryByRole('link', { name: new RegExp(`^${title}\\s*Professions & languages · Profession 1$`) })
+      await slotsStep({ document: person({ [P1]: trade('speak') }) })
+      expect(link(EXTRA)).toBeTruthy()
+      cleanup()
+      await slotsStep({ document: person({ [P1]: trade('read') }) })
+      expect(link(TO_READ)).toBeTruthy()
+      cleanup()
+      await slotsStep({ document: person({ [P1]: chosen('1'), [P1_ACADEMIC]: chosen('4') }) })
+      expect(link(TO_READ_WRITE)!.getAttribute('href')).toBe(`#/characters/c1/professions-languages?slot=${encodeURIComponent(P1_ACADEMIC_LANGUAGE)}`)
+      expect(field('Languages').querySelector('.sheet-field__pending')).toBeNull()
+    })
+  })
+
+  describe('impact dialog', () => {
+    const DEPENDS = 'depends on Criminal Professions'
+    const NAME_LINE = `Profession 1 nameBell-counter${DEPENDS}`
+    /** A profissão guardada do tipo 5 (D16): Religious 9–10, rolada, com o nome. */
+    const guarded = { [P1_RELIGIOUS]: suspended(rolled('9-10', 10)), [`${P1_RELIGIOUS}=9-10/name`]: suspended(written('Fog-seller')) }
+    const chooseEntry = async (type: string, table: string, name: string) => {
+      await pick(typeRadio(type))
+      await pick(entryRadio(table, name))
+      return screen.findByRole('dialog')
+    }
+    const pressed = async (name: string) => {
+      await userEvent.click(button(name))
+      return screen.findByRole('dialog')
+    }
+    const traded = async (name: string) => {
+      await userEvent.click(segment('Trade for a language'))
+      await pick(tradeRadio(name))
+      return screen.findByRole('dialog')
+    }
+    /** O diálogo abre com a gravação retida: nada foi gravado antes do Apply. */
+    const open = (decisions: Record<string, unknown>, random: number[] = []) => slotsStep({ document: person(decisions), holdSave: true, random: sequence(random) })
+
+    it('FR-CHG-003, FR-CHG-004, FR-DEC-017, FR-DEC-018 (by-profession, applied-profession): another type shows both tables in Current and New, with no language chip for the link, and sets the entry and the name aside; Keep and Apply leave the focus on the entry used, with the type still open', async () => {
+      const { repository } = await open(criminal7('chosen', 'Bell-counter'))
+      const [type, entry] = ['5 Religious Professions', '1–2 CORE p.25']
+      let dialog = await chooseEntry(type, 'Religious Professions', entry)
+      expect(heading(dialog)).toBe('Change Profession 1 from Criminal Professions 7 to Religious Professions 1–2?')
+      expect(column(dialog, 'Current').textContent).toBe('Current3Criminal ProfessionsChosen7Chosen')
+      expect(column(dialog, 'New').textContent).toBe('New5Religious ProfessionsChosen1–2ChosenRead and write (choose)')
+      expect(texts(dialog, '.effect-chip')).toEqual(['Read and write (choose)'])
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Criminal Professions: 7 · chosen', NAME_LINE])
+      expect(actions(dialog)).toEqual(['Keep current profession', 'Apply new profession'])
+
+      await press(dialog, 'Keep current profession')
+      await focusOn(() => entryRadio('Religious Professions', entry))
+      expect(entryRadio('Religious Professions', entry).checked).toBe(false)
+      expect(typeRadio(type).checked).toBe(true)
+      expect(texts(block(P1), '.roll-result__entry')).toEqual(['3 Criminal Professions CORE p.23', '7'])
+      expect(repository.save).not.toHaveBeenCalled()
+
+      const radio = entryRadio('Religious Professions', entry)
+      await pick(radio)
+      dialog = await screen.findByRole('dialog')
+      await press(dialog, 'Apply new profession')
+      expect(radio.checked).toBe(true)
+      expect(texts(block(P1), '.roll-result__entry')).toEqual(['5 Religious Professions CORE p.23', '1–2'])
+      await focusOn(() => radio)
+    })
+
+    it('FR-CHG-003, FR-CHG-004 (by-profession): the same type sets only the name aside; an open slot has no "from" in the title and "Not decided yet." in Current; no typed name is in the title nor in the columns', async () => {
+      await open(criminal7('chosen', 'Bell-counter'))
+      await pick(entryRadio('Criminal Professions', '8 CORE p.24'))
+      let dialog = await screen.findByRole('dialog')
+      expect(heading(dialog)).toBe('Change Profession 1 from Criminal Professions 7 to Criminal Professions 8?')
+      expect(column(dialog, 'Current').textContent).toBe('Current3Criminal ProfessionsChosen7Chosen')
+      expect(column(dialog, 'New').textContent).toBe('New3Criminal ProfessionsChosen8Chosen')
+      expect(listed(dialog, 'Will be set aside').map((line) => line!.replace(DEPENDS, ''))).toEqual(['Profession 1 nameBell-counter'])
+      expect(actions(dialog)).toEqual(['Keep current profession', 'Apply new profession'])
+      cleanup()
+
+      await open({ [P1_NAME]: suspended(written('Bell-counter')) })
+      dialog = await chooseEntry('3 Criminal Professions', 'Criminal Professions', '7 CORE p.24')
+      expect(heading(dialog)).toBe('Change Profession 1 to Criminal Professions 7?')
+      expect(column(dialog, 'Current').textContent).toBe('CurrentNot decided yet.')
+      expect(column(dialog, 'New').textContent).toBe('New3Criminal ProfessionsChosen7Chosen')
+      expect(listed(dialog, 'Will be restored').map((line) => line!.replace(DEPENDS, ''))).toEqual(['Profession 1 nameBell-counter'])
+      expect(listed(dialog, 'Will be set aside')).toEqual([])
+    })
+
+    it('FR-CHG-018, FR-CHG-004 (by-profession, D16): on a type with a kept profession, another entry leaves it out of every list, and the same entry restores it with its name', async () => {
+      await open({ ...criminal7('chosen', 'Bell-counter'), ...guarded })
+      let dialog = await chooseEntry('5 Religious Professions', 'Religious Professions', '13 CORE p.25')
+      expect(listed(dialog, 'Will be restored')).toEqual([])
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Criminal Professions: 7 · chosen', NAME_LINE])
+      expect(dialog.textContent).not.toContain('Fog-seller')
+      expect(dialog.textContent).not.toContain('9–10')
+      await press(dialog, 'Keep current profession')
+
+      await pick(entryRadio('Religious Professions', '9–10 CORE p.25'))
+      dialog = await screen.findByRole('dialog')
+      expect(listed(dialog, 'Will be restored').at(-1)).toBe('Profession 1 nameFog-sellerdepends on Religious Professions')
+      await press(dialog, 'Apply new profession')
+      expect(block(`${P1_RELIGIOUS}=9-10/name`).textContent).toBe('Profession 1 nameFog-seller')
+    })
+
+    it('FR-DEC-015, FR-DEC-017, FR-CHG-010 (by-profession-reroll, applied-profession): "Reroll d20" titles the dialog by the root slot, with the root equal in both columns and the note of one result; Keep goes back to the button, Apply to the entry column', async () => {
+      const start = criminal7('rolled', 'Bell-counter')
+      await open(start, [13, 13])
+      let dialog = await pressed('Reroll d20')
+      expect(heading(dialog)).toBe('Use the new roll for Profession 1?')
+      const root = '3Criminal ProfessionsRolled d6: 3 · Modifier +0 · Total 3'
+      expect(column(dialog, 'Current').textContent).toBe(`Current${root}7Rolled d20: 7 · Modifier +0 · Total 7`)
+      expect(column(dialog, 'New').textContent).toBe(`New${root}14Rolled d20: 14 · Modifier +0 · Total 14`)
+      expect(within(dialog).getByText(NOTE_ENTRY)).toBeTruthy()
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Profession 1 nameBell-counter'])
+      expect(actions(dialog)).toEqual(['Keep current profession', 'Apply new profession'])
+      await press(dialog, 'Keep current profession')
+      await focusOn(() => button('Reroll d20'))
+      expect(block(P1_NAME).textContent).toBe('Profession 1 nameBell-counter')
+
+      dialog = await pressed('Reroll d20')
+      await press(dialog, 'Apply new profession')
+      expect(texts(block(P1), '.roll-result__calc')[1]).toBe('Rolled d20: 14 · Modifier +0 · Total 14')
+      await focusOn(() => block(P1_CRIMINAL))
+    })
+
+    it('FR-DEC-015, FR-DEC-017, FR-CHG-010 (by-profession-reroll, applied-profession): "Reroll d6 + d20" on the same type says both rolls are undone and lists only the name; Keep goes back to the button, Apply to the result block', async () => {
+      await open(criminal7('rolled', 'Bell-counter'), [2, 13, 2, 13])
+      let dialog = await pressed('Reroll d6 + d20')
+      expect(heading(dialog)).toBe('Use the new roll for Profession 1?')
+      expect(column(dialog, 'Current').textContent).toContain('7Rolled d20: 7 · Modifier +0 · Total 7')
+      expect(column(dialog, 'New').textContent).toContain('14Rolled d20: 14 · Modifier +0 · Total 14')
+      expect(within(dialog).getByText(NOTE_SAME)).toBeTruthy()
+      expect(listed(dialog, 'Will be set aside')).toEqual([NAME_LINE])
+      await press(dialog, 'Keep current profession')
+      await focusOn(() => button('Reroll d6 + d20'))
+      expect(texts(block(P1), '.roll-value__total')).toEqual(['3', '7'])
+
+      dialog = await pressed('Reroll d6 + d20')
+      await press(dialog, 'Apply new profession')
+      expect(texts(block(P1), '.roll-value__total')).toEqual(['3', '14'])
+      await focusOn(() => block(P1))
+    })
+
+    it('FR-DEC-015, FR-CHG-018, FR-CHG-010 (by-profession-reroll): on a type with a kept profession the d20 is not rolled, the kept one is in New and in "Will be restored", and the note says so, about the type or the trade', async () => {
+      await open({ ...criminal7('rolled', 'Bell-counter'), ...guarded }, [4])
+      let dialog = await pressed('Reroll d6 + d20')
+      expect(within(dialog).getByText(noteBack('type'))).toBeTruthy()
+      expect(column(dialog, 'New').textContent).toContain('9–10Rolled d20: 10 · Modifier +0 · Total 10')
+      expect(listed(dialog, 'Will be restored')).toEqual(['Religious Professions: 9–10 · rolled', 'Profession 1 nameFog-sellerdepends on Religious Professions'])
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Criminal Professions: 7 · rolled', NAME_LINE])
+      await press(dialog, 'Apply new profession')
+      expect(texts(block(P1), '.roll-value__total')).toEqual(['5', '10'])
+      cleanup()
+
+      await open({ [P1]: trade('speak'), [P1_SPEAK]: language('elvish'), ...guarded }, [4])
+      await userEvent.click(segment('Roll'))
+      dialog = await pressed('Roll d6 + d20')
+      expect(within(dialog).getByText(noteBack('trade'))).toBeTruthy()
+    })
+
+    it('FR-DEC-015, FR-CHG-010 (by-profession-reroll): on another type, the note says what goes to the log instead: the type, or the trade when Current is one, with the focus back on "Roll d6 + d20" after Keep and on the result block after Apply', async () => {
+      await open(criminal7('rolled', 'Bell-counter'), [4, 12])
+      let dialog = await pressed('Reroll d6 + d20')
+      expect(within(dialog).getByText(noteOther('type'))).toBeTruthy()
+      expect(column(dialog, 'New').textContent).toBe('New5Religious ProfessionsRolled d6: 5 · Modifier +0 · Total 513Rolled d20: 13 · Modifier +0 · Total 13')
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Criminal Professions: 7 · rolled', NAME_LINE])
+      cleanup()
+
+      await open({ [P1]: trade('speak'), [P1_SPEAK]: language('elvish') }, [2, 6, 2, 6])
+      await userEvent.click(segment('Roll'))
+      dialog = await pressed('Roll d6 + d20')
+      expect(heading(dialog)).toBe('Use the new roll for Profession 1?')
+      expect(column(dialog, 'Current').textContent).toBe('CurrentTraded for a languageCORE p.23Speak a new language')
+      expect(within(dialog).getByText(noteOther('trade'))).toBeTruthy()
+      expect(actions(dialog)).toEqual(['Keep current trade', 'Apply new profession'])
+      await press(dialog, 'Keep current trade')
+      await focusOn(() => button('Roll d6 + d20'))
+      dialog = await pressed('Roll d6 + d20')
+      await press(dialog, 'Apply new profession')
+      expect(texts(block(P1), '.roll-value__total')).toEqual(['3', '7'])
+      await focusOn(() => block(P1))
+    })
+
+    it('FR-STEP-017, FR-DEC-018, FR-CHG-004 (by-trade, applied-profession): trading a named profession asks first; Keep leaves the clicked radio unmarked in the DOM, with the focus on it; Apply marks it, in the same group', async () => {
+      const { repository } = await open(criminal7('chosen', 'Bell-counter'))
+      let dialog = await traded(SPEAK)
+      expect(heading(dialog)).toBe('Trade Profession 1 for a language to speak?')
+      expect(column(dialog, 'Current').textContent).toBe('Current3Criminal ProfessionsChosen7Chosen')
+      expect(column(dialog, 'New').textContent).toBe('NewTraded for a languageCORE p.23Speak a new language')
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Criminal Professions: 7 · chosen', NAME_LINE])
+      expect(actions(dialog)).toEqual(['Keep current profession', 'Apply new trade'])
+      await press(dialog, 'Keep current profession')
+      await focusOn(() => tradeRadio(SPEAK))
+      // C4: o `input` clicado e recusado, no DOM.
+      expect(checked(within(trades()).getAllByRole('radio') as HTMLInputElement[])).toEqual([])
+      expect(tradeRadio(SPEAK).closest('label')!.hasAttribute('data-selected')).toBe(false)
+      expect(segment('Trade for a language').checked).toBe(true)
+      expect(repository.save).not.toHaveBeenCalled()
+
+      const group = trades()
+      dialog = await traded(READ)
+      expect(heading(dialog)).toBe('Trade Profession 1 for a language to read?')
+      await press(dialog, 'Apply new trade')
+      expect(trades()).toBe(group)
+      expect(tradeRadio(READ).checked).toBe(true)
+      expect(block(P1).textContent).toBe('Traded for a languageRead one you speak · CORE p.23')
+      await focusOn(() => tradeRadio(READ))
+    })
+
+    it('FR-STEP-017, FR-CHG-004, FR-CHG-018 (by-trade): from one trade to the other, Keep leaves the current one marked in the DOM; back to a profession, the actions say trade and profession; a trade made before brings its language back', async () => {
+      const SPOKEN = { [P1]: trade('speak'), [P1_SPEAK]: language('elvish') }
+      await open(SPOKEN)
+      let dialog = await traded(READ)
+      expect(heading(dialog)).toBe('Change Profession 1 from a language to speak to a language to read?')
+      expect(actions(dialog)).toEqual(['Keep current trade', 'Apply new trade'])
+      expect(listed(dialog, 'Will be set aside')).toEqual(['Extra language: Elvish'])
+      await press(dialog, 'Keep current trade')
+      expect(checked(within(trades()).getAllByRole('radio') as HTMLInputElement[])).toEqual([tradeRadio(SPEAK)])
+      await focusOn(() => tradeRadio(READ))
+
+      await userEvent.click(segment('Choose'))
+      dialog = await chooseEntry('3 Criminal Professions', 'Criminal Professions', '7 CORE p.24')
+      expect(heading(dialog)).toBe('Change Profession 1 from a language to speak to Criminal Professions 7?')
+      expect(actions(dialog)).toEqual(['Keep current trade', 'Apply new profession'])
+      cleanup()
+
+      await open({ ...criminal7('chosen', 'Bell-counter'), [P1_SPEAK]: suspended(language('elvish')) })
+      dialog = await traded(SPEAK)
+      expect(listed(dialog, 'Will be restored')).toEqual(['Extra language: Elvish'])
+      await press(dialog, 'Apply new trade')
+      expect(checked(options(P1_SPEAK))).toEqual([option(P1_SPEAK, 'Elvish')])
+    })
+
+    it('FR-CHG-004, FR-CHG-005, FR-STEP-019 (profession-lines): the lists show the GM mark on the name, a reading of a typed language as its name and language in wrapping text, and what each depends on', async () => {
+      await open({
+        ...secret(),
+        [P1]: chosen('5'),
+        [P1_RELIGIOUS]: chosen('1-2'),
+        [`${P1_RELIGIOUS}=1-2/name`]: written('Bell-counter', true),
+        [`${P1_RELIGIOUS}=1-2/language`]: reading(NAMED),
+      })
+      const dialog = await traded(READ)
+      expect(heading(dialog)).toBe('Trade Profession 1 for a language to read?')
+      expect(texts(column(dialog, 'Current'), '.effect-chip')).toEqual(['Read and write (Secret Language)'])
+      expect([...listed(dialog, 'Will be set aside')].sort()).toEqual(
+        [
+          'Religious Professions: 1–2 · chosen',
+          'Profession 1 name · renamed with GM approvalBell-counterdepends on Religious Professions',
+          `${TO_READ_WRITE}${NAMED} · Secret Languagedepends on Religious Professions`,
+        ].sort(),
+      )
+      expect(texts(within(dialog).getByRole('list', { name: 'Will be set aside' }), '.written-text').sort()).toEqual(['Bell-counter', `${NAMED} · Secret Language`].sort())
+    })
+  })
+
+  describe('open notice', () => {
+    const lines = (text: string) => {
+      const notice = within(main()).getByText(NOTICE_TITLE).closest('.inline-alert') as HTMLElement
+      return items(within(notice).getByRole('list', { name: text }))
+    }
+
+    it('FR-CONT-016, FR-CHG-012 (profession-lines, open-notice): restored slots say the root with its table, the trade without a mode, the type table, the name and the languages by what they give', async () => {
+      files[SERVED] = WITH_SLOTS
+      setup({
+        document: person({
+          [P1]: suspended(trade('speak')),
+          [P1_SPEAK]: suspended(language('elvish')),
+          [P2]: suspended(rolled('5', 5)),
+          [P2_RELIGIOUS]: suspended(rolled('9-10', 10)),
+          [`${P2_RELIGIOUS}=9-10/name`]: suspended(written('Fog-seller', true)),
+          [`${P2_RELIGIOUS}=9-10/language`]: suspended(language('elvish')),
+        }),
+      })
+      renderBuilder()
+      await stepTitle("What is your character's ancestry?")
+      expect([...lines('Restored, because the current rules have them again:')].sort()).toEqual(
+        [
+          'Profession 1: a language to speak',
+          'Extra language: Elvish',
+          'Profession 2: 5 Religious Professions · rolled',
+          'Religious Professions: 9–10 · rolled',
+          'Profession 2 name · renamed with GM approvalFog-seller',
+          'Language to read and write: Elvish',
+        ].sort(),
+      )
+    })
+
+    it('FR-CONT-016, FR-CHG-012 (profession-lines, from the log): saved with the slots and opened with rules that no longer have them, the lines come from the log: "Profession Types", "Profession name" and "Language"', async () => {
+      const { session, saved } = await slotsStep({ document: person(), random: sequence([4, 9]) })
+      await userEvent.click(segment('Roll'))
+      await userEvent.click(button('Roll d6 + d20'))
+      await userEvent.type(within(region()).getByRole('textbox', { name: 'Profession 1 name' }), 'Bell-counter')
+      await userEvent.click(within(region()).getByText(MARK))
+      await userEvent.click(button('Use this name'))
+      await userEvent.click(segment('Trade for a language', 2))
+      await pick(tradeRadio(SPEAK, 2))
+      await pick(option(`${P2}=speak/language`, 'Elvish'))
+      await storySettled(session, saved, 4)
+      cleanup()
+
+      files[SERVED] = corePack
+      setup({ document: saved.at(-1) })
+      renderBuilder()
+      await stepTitle("What is your character's ancestry?")
+      expect([...lines('Set aside, because the current rules no longer have them:')].sort()).toEqual(
+        [
+          'Profession Types: 5 · rolled',
+          'Religious Professions: 9–10 · rolled',
+          'Profession name · renamed with GM approvalBell-counter',
+          'Profession Types: traded for a language',
+          'Language: Elvish',
+        ].sort(),
+      )
+    })
+  })
+})
+
+// FEAT-032 T8 (SCR-WEB-009; ui-design da FEAT-032, artisan-name): o ofício da Background 12, com o pacote real como está.
+describe('Story step: the Artisan trade name (FEAT-032 T8)', () => {
+  afterEach(cleanup)
+
+  const BACKGROUND = 'ancestry=dwarf/background'
+  const NAME = `${BACKGROUND}=12/profession`
+  const NOTE = 'The name that comes with this entry. You can use your own instead.'
+  const MARK = 'Renamed with GM approval'
+  const dwarf = (decisions: Record<string, unknown> = {}) => {
+    const document = stored({ ancestry: 'ancestry:dwarf' }, ['sotdl.core'])
+    return { ...document, decisions: { ...document.decisions, ...decisions } }
+  }
+  const twelve = { [BACKGROUND]: { mode: 'chosen', value: '12', book: 'sotdl.core' } }
+  const background = () => card('Dwarf Background')
+  const box = () => document.getElementById(slotElementId(NAME))!
+  const block = () => document.getElementById(`${slotElementId(NAME)}-result`)!
+  const button = (name: string) => within(background()).getByRole('button', { name })
+  const nameField = () => within(background()).getByRole('textbox', { name: 'Profession name' }) as HTMLInputElement
+  const chips = () => [...resultColumn(BACKGROUND)!.querySelectorAll('.effect-chip')].map((chip) => chip.textContent)
+  const main = () => screen.getByRole('main')
+
+  async function story(options: Parameters<typeof setup>[0]) {
+    const result = setup(options)
+    renderBuilder('story')
+    await screen.findByRole('region', { name: 'Dwarf Background' })
+    return result
+  }
+
+  it('FR-STEP-019, FR-DEC-009, FR-DEC-010, NFR-REL-001 (artisan-name): the Background 12 shows Artisan in a solid box below the result, in every segment, out of the counters; a name of your own shows next to it before the save ends, the chip stays "Profession +1 (Artisan)", and "Undo name" goes back to Artisan', async () => {
+    const { session, control, saved } = await story({ document: dwarf(twelve), holdSave: true })
+    const write = vi.spyOn(session, 'write')
+    const clear = vi.spyOn(session, 'clear')
+    expect(box().className).toBe('subdecision profession-name subdecision--decided')
+    expect(block().textContent).toBe(`Profession nameArtisan${NOTE}`)
+    expect(resultColumn(BACKGROUND)!.contains(box())).toBe(false)
+    expect(within(box()).queryByText('Or decide later: it stays in Open decisions.')).toBeNull()
+    expect(within(box()).queryByText('Decided.')).toBeNull()
+    for (const mode of ['Roll', 'Write', 'Choose']) {
+      await userEvent.click(within(modes('Dwarf Background')).getByRole('radio', { name: mode }))
+      expect(block().textContent).toBe(`Profession nameArtisan${NOTE}`)
+    }
+    // Uma decidida e cinco tabelas abertas: a vaga do nome não conta, nem está em Open decisions.
+    expect(within(main()).getByText('1 of 6 decided')).toBeTruthy()
+    expect(within(main()).getByText('5 open')).toBeTruthy()
+    expect(within(screen.getByRole('complementary', { name: 'Summary' })).queryByRole('link', { name: /Profession name/ })).toBeNull()
+
+    await userEvent.click(button('Change name'))
+    expect(document.activeElement).toBe(nameField())
+    expect(describedBy(nameField())).toEqual(['Type the name to use instead of Artisan. Up to 100 characters.'])
+    await userEvent.type(nameField(), 'Lamp-mender')
+    await userEvent.click(within(background()).getByText(MARK))
+    await userEvent.click(button('Use this name'))
+    expect(write).toHaveBeenCalledWith(NAME, 'Lamp-mender', { approved: true })
+    expect(block().textContent).toBe(`Profession nameLamp-mender · Artisan${MARK}`)
+    expect(chips()).toEqual(['Profession +1 (Artisan)'])
+    expect(within(main()).getByText('1 of 6 decided')).toBeTruthy()
+    expect(saved).toEqual([])
+    await nextFrame()
+    expect(document.activeElement).toBe(block())
+    control.release()
+    await storySettled(session, saved, 1)
+    expect(document.activeElement).toBe(block())
+
+    control.hold()
+    await userEvent.click(button('Undo name'))
+    expect(clear).toHaveBeenCalledWith(NAME)
+    expect(block().textContent).toBe(`Profession nameArtisan${NOTE}`)
+    await nextFrame()
+    expect(document.activeElement).toBe(block())
+    control.release()
+    await storySettled(session, saved, 2)
+  })
+
+  it('FR-DEC-009, FR-DEC-021 (artisan-name): an empty name is refused in the live region of the form, with the focus kept on the button', async () => {
+    await story({ document: dwarf(twelve) })
+    await userEvent.click(button('Change name'))
+    await userEvent.click(button('Use this name'))
+    const error = await within(box()).findByText("Type a name first. Spaces alone don't count.")
+    expect(error.closest('[aria-live="polite"]')).toBeTruthy()
+    expect(document.activeElement).toBe(button('Use this name'))
+  })
+
+  it('FR-DEC-023, FR-STEP-012 (artisan-name): Roll all that draws the Background 12 announces nothing still open, and "Decide now" has no "Also open"', async () => {
+    const random = sequence([4, 2, 4, 1, 0, 0, 0, 5, 5, 5, 11, 1, 1, 1])
+    const { session, saved } = await story({ document: dwarf(), random })
+    await userEvent.click(within(main()).getByRole('button', { name: 'Roll all undecided · 6' }))
+    const announcement = main().querySelector('.roll-all [role="status"]')!.textContent
+    expect(announcement).toMatch(/^Rolled 6 tables\. .*Dwarf Background: 12\. Dwarf Personality: 5–6\.$/)
+    expect(block().textContent).toBe(`Profession nameArtisan${NOTE}`)
+    expect(within(main()).getByText('6 of 6 decided')).toBeTruthy()
+    await storySettled(session, saved, 1)
+    cleanup()
+
+    setup({ document: dwarf(twelve) })
+    renderBuilder()
+    await stepTitle("What is your character's ancestry?")
+    expect(within(main()).queryByText(/Also open/)).toBeNull()
+  })
+})

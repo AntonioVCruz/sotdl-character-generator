@@ -1,44 +1,43 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Check, CircleAlert, Dices } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Check, CircleAlert } from 'lucide-react'
 import { Button, FieldError, Input, Label, Radio, RadioGroup, Text, TextArea, TextField } from 'react-aria-components'
 import type { CharacterSession, Snapshot } from '../../app'
-import { parentKey, rollAllKeys, toOpenDecision, type DiceResult, type SlotView, type StepView, type TableResult } from '../../engine'
+import { parentKey, toOpenDecision, type DiceResult, type EntityOption, type Provenance, type SlotView, type StepView, type TableResult } from '../../engine'
 import {
   ALREADY_YOURS,
   CHOOSE_A_RESULT,
   DECIDED,
   decisionTitle,
   effectDice,
-  effectText,
   enterHelp,
   enterLabel,
+  entryChips,
+  entryOf,
   formatModifier,
-  grantText,
+  LANGUAGE_TEXT,
+  languageUnavailable,
   LATER,
   MODE_LABEL,
-  NAME_LIMIT,
-  NAME_REFUSAL,
   NAME_TEXT,
   NO_TEXT,
   NOT_DECIDED,
   outOfRange,
   pendingIn,
   rangeText,
+  readingKept,
   REGIME_PHRASE,
   resultCalc,
-  resultParts,
-  ROLL_ALL_IDS,
-  ROLL_ALL_TEXT,
-  rollAllAnnouncement,
-  rollAllLabel,
   slotElementId,
   sourceBadge,
   tableDice,
   WRITE_TEXT,
 } from './copy'
 import { PendingList } from './FallbackStep'
-import { nameFieldId, resultId, useActions, useClickMark, useNameEditing, type Actions, type NameRefusal } from './hooks'
+import { nameFieldId, resultId, useActions, useClickMark, useGrantCommands, useNameEditing, type Actions, type NameRefusal } from './hooks'
+import { NameForm } from './NameForm'
 import { SourceBadge } from './parts'
+import { ProfessionNameBox } from './ProfessionNameBox'
+import { RollAllLine } from './RollAllLine'
 
 type Ready = Extract<Snapshot, { status: 'ready' }>
 type Decisions = Ready['document']['decisions']
@@ -47,6 +46,8 @@ type EffectSlot = Extract<SlotView, { kind: 'roll-effect' }>
 /** A vaga de idioma concedida pela entrada vigente (FEAT-012 D6) e a vaga do nome do idioma `typed` (D7). */
 type LanguageSlot = Extract<SlotView, { kind: 'choose-entity' }>
 type NameSlot = Extract<SlotView, { kind: 'name' }>
+/** O valor de uma opção de idioma: o id ou, na leitura de um idioma de nome digitado, o idioma e o nome (FEAT-032 §3.2). */
+export type LanguageValue = string | NonNullable<EntityOption['named']>
 type Range = [number, number]
 /** Os segmentos do `roll-card`: Enter result fica na linha de ações (FEAT-009). */
 type Mode = 'roll' | 'choose' | 'write'
@@ -74,59 +75,9 @@ export function TablesStep({ session, snapshot, step, nameOf }: {
     (slot) => slot.kind !== 'table' && slot.kind !== 'roll-effect' && !tables.some((table) => slot.key.startsWith(`${table.key}=`)),
   )
 
-  // Roll all undecided (ui-design da FEAT-010, roll-all): presença e quantidade pela regra do comando (D9).
-  const undecided = rollAllKeys(view, step.id)
-  const [announcement, setAnnouncement] = useState('')
-  // A marca do Roll all, posta no clique com as chaves e o `logged` de cada uma, é consumida quando o snapshot mostra outro
-  // `logged` em todas, antes da gravação (roll-all-applied; C2): o anúncio e, no quadro seguinte, o foco no motivo (P1 = A),
-  // se o botão ficou desabilitado. A continuação só a desfaz numa recusa (`needs-confirmation` conta como recusa: o
-  // Apply do diálogo é da moldura, sem anúncio). Nenhum cartão move o foco por ela.
-  const rollAllMark = useRef<{ action: number; logged: { key: string; logged: number | undefined }[] } | null>(null)
-  // roll-all-grant (ui-design da FEAT-012): as pendências da etapa na visão depois do comando, pelos rótulos, na ordem das vagas.
-  const stillOpen = useEffectEvent(() => pendingIn(step, view.slots).map((slot) => decisionTitle(toOpenDecision(slot), nameOf)))
-  useEffect(() => {
-    const mark = rollAllMark.current
-    if (!mark || mark.logged.some(({ key, logged }) => decisions[key]?.logged === logged)) return
-    rollAllMark.current = null
-    const lines = mark.logged.flatMap(({ key }) => {
-      const slot = view.slots.find((candidate): candidate is TableSlot => candidate.key === key && candidate.kind === 'table')
-      return slot ? [resultParts(slot)] : []
-    })
-    setAnnouncement(rollAllAnnouncement(lines, stillOpen()))
-    const frame = requestAnimationFrame(() => document.getElementById(ROLL_ALL_IDS.reason)?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [decisions, view])
-
-  async function rollAll() {
-    const action = actions.next()
-    setAnnouncement('')
-    rollAllMark.current = { action, logged: undecided.map((key) => ({ key, logged: decisions[key]?.logged })) }
-    const outcome = await session.rollAll(step.id)
-    if (!outcome.ok && outcome.reason !== 'save-failed' && rollAllMark.current?.action === action) rollAllMark.current = null
-  }
-
   return (
     <>
-      <div className="roll-all">
-        <Button
-          id={ROLL_ALL_IDS.button}
-          className="button-secondary typography-label"
-          isDisabled={undecided.length === 0}
-          aria-describedby={undecided.length === 0 ? ROLL_ALL_IDS.reason : undefined}
-          onPress={rollAll}
-        >
-          <Dices className="icon icon--sm" aria-hidden="true" />
-          {rollAllLabel(undecided.length)}
-        </Button>
-        {undecided.length === 0 && (
-          <p id={ROLL_ALL_IDS.reason} tabIndex={-1} className="typography-meta roll-all__reason">
-            {ROLL_ALL_TEXT.none}
-          </p>
-        )}
-        <p role="status" className="visually-hidden">
-          {announcement}
-        </p>
-      </div>
+      <RollAllLine session={session} snapshot={snapshot} step={step} actions={actions} nameOf={nameOf} />
       <div className="roll-cards">
         {tables.map((slot) => (
           <RollCard
@@ -209,7 +160,9 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
   // Foco depois de Roll, Reroll e "Use this result", pela marca do clique (`useClickMark`). O destino é a coluna de
   // resultado da vaga, salvo `focus`: o "Undo name" leva ao campo do nome (ui-design da FEAT-012, Destinos de foco). "Use
   // this name" leva ao bloco do nome, que tem o id da coluna de resultado da vaga do nome.
-  const { marked, refusal } = useClickMark(decisions)
+  const mark = useClickMark(decisions)
+  const { marked, refusal } = mark
+  const { writeName, undoName, undoChoice } = useGrantCommands(session, actions, mark)
 
   function act() {
     return actions.next()
@@ -230,33 +183,16 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
   }
 
   /** Escolher na grade da tabela ou na de idiomas: decide no clique, sem marca nem foco (FEAT-009 chosen; language-open). */
-  async function choose(key: string, value: string) {
+  async function choose(key: string, value: LanguageValue) {
     const action = act()
     refusal(await session.decide(key, value), action)
-  }
-
-  /**
-   * "Use this name" (ui-design da FEAT-012, name-open): o texto como está; o comando apara (D7). Põe a marca do clique; o
-   * foco vai ao bloco do nome quando o snapshot mostra outro `logged`. Devolve a recusa a mostrar no campo só se nenhuma
-   * ação veio depois do clique (name-refused; DEF-006); a continuação nunca move o foco.
-   */
-  async function writeName(key: string, text: string): Promise<NameRefusal | null> {
-    const action = act()
-    marked(key, action)
-    const refused = refusal(await session.write(key, text), action)
-    return refused && (refused.reason === 'empty-text' || refused.reason === 'invalid-value') && actions.isLatest(action) ? refused.reason : null
-  }
-
-  /** "Undo name" (name-undone): a marca leva o foco ao campo vazio quando o `logged` da vaga muda (fica sem decisão). */
-  async function undoName(key: string) {
-    const action = act()
-    marked(key, action, nameFieldId(key))
-    refusal(await session.clear(key), action)
   }
 
   // A subdecisão de idioma das concessões da entrada vigente, com a vaga do nome abaixo (ui-design da FEAT-012, language-open).
   const languages = slots.filter((child): child is LanguageSlot => child.kind === 'choose-entity' && child.of === 'language' && parentKey(child.key) === slot.key)
   const nameOfLanguage = (language: LanguageSlot) => slots.find((child): child is NameSlot => child.kind === 'name' && parentKey(child.key) === language.key)
+  // O nome de profissão que uma concessão da entrada abre (ui-design da FEAT-032, artisan-name): o ofício da Background 12.
+  const professions = slots.filter((child): child is NameSlot => child.kind === 'name' && child.of === 'profession' && parentKey(child.key) === slot.key)
 
   /**
    * "Use this text" (ui-design da FEAT-010, write-mode, item 6): o texto como está; o comando apara as pontas (D3). Põe a
@@ -279,7 +215,7 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
 
   const canEnter = table.modes.includes('enter')
   const written = result?.mode === 'written' ? result : undefined
-  const entry = result && 'entry' in result ? table.entries.find((candidate) => candidate.key === result.entry) : undefined
+  const entry = entryOf(slot)
   const chosenEntry = result && 'entry' in result ? result.entry : undefined
   // "Reroll {dado}" sobre resultado rolado ou informado; "Roll {dado}" sobre escolhido ou escrito (ui-design da FEAT-011
   // e da FEAT-010, mode-switch-write).
@@ -296,7 +232,7 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
       actions={actions}
     />
   )
-  const chips = entry ? [...entry.effects.map((effect) => effectText(effect)), ...entry.grants.map((grant) => grantText(grant, slots))] : []
+  const chips = entry ? entryChips(entry, slots, nameOf) : []
   /** A coluna de resultado; no segmento Roll, com a linha de ações no fim (ui-design da FEAT-011, decided-roll). */
   const resultColumn = result && entry && (
     <div id={resultId(slot.key)} tabIndex={-1} className="roll-result__column">
@@ -472,75 +408,124 @@ function RollCard({ session, slot, effects, slots, decisions, actions, nameOf }:
               slot={language}
               nameSlot={name}
               nameLogged={name && decisions[name.key]?.logged}
+              provenance={entry?.provenance}
               nameOf={nameOf}
               actions={actions}
               onChoose={(value) => choose(language.key, value)}
+              onUndo={() => undoChoice(language.key)}
               onName={(text) => writeName(name!.key, text)}
-              onUndoName={() => undoName(name!.key)}
+              onUndoName={() => undoName(name!)}
             />
           )
         })}
+        {professions.map((name) => (
+          <ProfessionNameBox
+            key={name.key}
+            slot={name}
+            logged={decisions[name.key]?.logged}
+            actions={actions}
+            onName={(text, approved) => writeName(name.key, text, { approved })}
+            onUndo={() => undoName(name)}
+          />
+        ))}
       </div>
     </section>
   )
 }
 
+/**
+ * O valor do `radio` de uma opção de idioma. Dois nomes digitados do mesmo idioma têm o mesmo id, então a leitura de um
+ * leva o id e o nome inteiro, separados por uma quebra de linha, que nenhum id tem.
+ */
+const optionValue = (id: string, name: string | undefined) => (name === undefined ? id : `${id}\n${name}`)
+
+/** O motivo de uma opção desabilitada, pela regra que a impede ou pela posse (P31; FR-DEC-013). */
+const blockedReason = (option: EntityOption) => (option.ineligible ? LANGUAGE_TEXT.notSpoken : option.owned ? ALREADY_YOURS : undefined)
 
 /**
  * A subdecisão de idioma (ui-design da FEAT-012, language-open e language-decided): a pergunta, a grade de entidades com
  * "already yours" desabilitado, a vaga do nome do idioma `typed` e o rodapé. Alvo do `?slot=` (FR-FLOW-011). Escolher
- * decide no clique ou nas setas, sem foco programático; o mesmo valor não chama comando.
+ * decide no clique ou nas setas, sem foco programático; o mesmo valor não chama comando. Da FEAT-032: a leitura e a escrita
+ * (trade-language, read-write-open), a vaga sem opção (read-write-unavailable), a opcional (read-write-optional) e a
+ * leitura de um idioma que já não se fala (reading-kept).
  */
-function LanguageBox({ slot, nameSlot, nameLogged, nameOf, actions, onChoose, onName, onUndoName }: {
+export function LanguageBox({ slot, nameSlot, nameLogged, provenance, nameOf, actions, onChoose, onUndo, onName, onUndoName }: {
   slot: LanguageSlot
   nameSlot: NameSlot | undefined
   nameLogged: number | undefined
+  /** A página da entrada que deu a vaga, para a condição da vaga opcional. */
+  provenance?: Provenance
   nameOf: (id: string) => string
   actions: Actions
-  onChoose: (value: string) => void
+  onChoose: (value: LanguageValue) => void
+  /** "Undo choice", só na vaga opcional: uma grade não desmarca. */
+  onUndo: () => void
   onName: (text: string) => Promise<NameRefusal | null>
   onUndoName: () => void
 }) {
   const base = slotElementId(slot.key)
   const question = `${base}-question`
-  const chosen = slot.decided ? String(slot.value) : null
+  const title = (
+    <p id={question} className="typography-label">
+      {decisionTitle(toOpenDecision(slot), nameOf)}
+    </p>
+  )
+  if (slot.unavailable) {
+    return (
+      <div id={base} tabIndex={-1} className="subdecision language-box subdecision--decided">
+        {title}
+        <p className="typography-meta language-box__note">{languageUnavailable(slot.abilities)}</p>
+      </div>
+    )
+  }
+  const chosen = slot.decided ? optionValue(String(slot.value), slot.named) : null
   const done = slot.decided && (!nameSlot || nameSlot.decided)
+  const options = slot.options.map((option) => ({ option, value: optionValue(option.id, option.named?.name) }))
+  const kept = options.find(({ option, value }) => value === chosen && option.ineligible)
+  const note = kept ? readingKept(kept.option.name) : slot.optional ? undefined : done ? DECIDED : LATER
   return (
-    <div id={base} tabIndex={-1} className={`subdecision language-box${done ? ' subdecision--decided' : ''}`}>
-      <p id={question} className="typography-label">
-        {decisionTitle(toOpenDecision(slot), nameOf)}
-      </p>
+    <div id={base} tabIndex={-1} className={`subdecision language-box${done || slot.optional ? ' subdecision--decided' : ''}`}>
+      {title}
+      {slot.optional && (
+        <p className="typography-meta language-box__note">
+          {LANGUAGE_TEXT.optional} {provenance && <SourceBadge provenance={provenance} />}
+        </p>
+      )}
       <RadioGroup
         className="range-grid language-box__options"
         aria-labelledby={question}
         value={chosen}
         onChange={(value) => {
-          if (value !== chosen) onChoose(value)
+          const picked = options.find((candidate) => candidate.value === value)?.option
+          if (picked && value !== chosen) onChoose(picked.named ?? picked.id)
         }}
       >
-        {slot.options.map((option) => {
-          const id = `${base}-${option.id.replace(/[^a-z0-9-]/g, '_')}`
+        {options.map(({ option, value }, index) => {
+          // Pela posição: um id feito do nome digitado poderia repetir o de outro nome.
+          const id = `${base}-option-${index}`
+          const reason = blockedReason(option)
           return (
             <Radio
-              key={option.id}
-              value={option.id}
+              key={value}
+              value={value}
               className="range-grid__entry"
               data-focus-ring
-              isDisabled={option.owned}
+              isDisabled={reason !== undefined}
               aria-labelledby={`${id}-name ${id}-badge`}
-              aria-describedby={option.owned ? `${id}-owned` : undefined}
+              aria-describedby={reason !== undefined ? `${id}-reason` : undefined}
             >
-              {option.id === chosen && <Check className="icon icon--sm" aria-hidden="true" />}
-              <span id={`${id}-name`} className="typography-body">
+              {value === chosen && <Check className="icon icon--sm" aria-hidden="true" />}
+              <span id={`${id}-name`} className="typography-body language-box__name">
                 {option.name}
+                {option.named && <span className="typography-meta">{` · ${nameOf(option.id)}`}</span>}
               </span>
               <span id={`${id}-badge`} className="source-badge typography-badge">
                 {sourceBadge(option.provenance)}
               </span>
-              {option.owned && (
+              {reason !== undefined && (
                 <span className="typography-meta">
                   {' · '}
-                  <span id={`${id}-owned`}>{ALREADY_YOURS}</span>
+                  <span id={`${id}-reason`}>{reason}</span>
                 </span>
               )}
             </Radio>
@@ -548,7 +533,14 @@ function LanguageBox({ slot, nameSlot, nameLogged, nameOf, actions, onChoose, on
         })}
       </RadioGroup>
       {nameSlot && <NameBox key={nameSlot.key} slot={nameSlot} logged={nameLogged} actions={actions} onName={onName} onUndo={onUndoName} />}
-      <p className="typography-meta language-box__note">{done ? DECIDED : LATER}</p>
+      {slot.optional && slot.decided && (
+        <div className="name-box__actions">
+          <Button className="button-secondary typography-label" onPress={onUndo}>
+            {LANGUAGE_TEXT.undo}
+          </Button>
+        </div>
+      )}
+      {note !== undefined && <p className="typography-meta language-box__note">{note}</p>}
     </div>
   )
 }
@@ -616,81 +608,6 @@ function NameBox({ slot, logged, actions, onName, onUndo }: {
         />
       )}
     </div>
-  )
-}
-
-/**
- * O formulário do nome (ui-design da FEAT-012, name-open e name-refused): campo de uma linha com o limite no campo e a
- * frase do limite ao chegar nele; Enter envia. Sem verificação local do vazio: a recusa do comando decide. A região viva
- * do erro já está no formulário desde que ele abre (`design.md` §4, "error"; D-ERR; DEF-013): a mensagem aparece nela sem
- * mover o foco, e some na próxima edição. No name-again, abre com o foco no campo e o cursor no fim.
- */
-export function NameForm({ id, label, help = NAME_TEXT.help, value, onChange, onUse, onCancel, focusOnOpen, children }: {
-  id: string
-  label: string
-  /** A ajuda abaixo do campo; a do nome de profissão diz de onde ele vem (ui-design da FEAT-032, profession-name-open). */
-  help?: string
-  value: string
-  onChange: (value: string) => void
-  onUse: (text: string) => Promise<NameRefusal | null>
-  onCancel?: () => void
-  focusOnOpen: boolean
-  /** Entre o campo e as ações: a marca do mestre do nome de profissão (FEAT-032). */
-  children?: ReactNode
-}) {
-  const [refused, setRefused] = useState<NameRefusal | null>(null)
-  const field = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    const element = field.current
-    if (!focusOnOpen || !element) return
-    element.focus()
-    element.setSelectionRange(element.value.length, element.value.length)
-  }, [focusOnOpen])
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    const reason = await onUse(value)
-    if (reason) setRefused(reason)
-  }
-
-  return (
-    <form className="name-form" onSubmit={submit}>
-      <TextField
-        id={id}
-        className="name-form__field"
-        value={value}
-        onChange={(next) => {
-          onChange(next)
-          setRefused(null)
-        }}
-        maxLength={NAME_LIMIT}
-        isInvalid={refused !== null}
-        validationBehavior="aria"
-      >
-        <Label className="typography-label">{label}</Label>
-        <Input ref={field} className="text-input typography-body-lg" />
-        <Text slot="description" className="typography-meta name-form__help">
-          {value.length >= NAME_LIMIT ? `${help} ${NAME_TEXT.limit}` : help}
-        </Text>
-        <div aria-live="polite" className="name-form__error">
-          <FieldError className="typography-meta field-error">
-            <CircleAlert className="icon icon--sm" aria-hidden="true" />
-            {refused && NAME_REFUSAL[refused]}
-          </FieldError>
-        </div>
-      </TextField>
-      {children}
-      <div className="roll-card__actions name-form__actions">
-        <Button type="submit" className="button-primary typography-label">
-          {NAME_TEXT.use}
-        </Button>
-        {onCancel && (
-          <Button className="button-secondary typography-label" onPress={onCancel}>
-            {NAME_TEXT.cancel}
-          </Button>
-        )}
-      </div>
-    </form>
   )
 }
 

@@ -7,7 +7,9 @@ import {
   type DiceResult,
   type EffectView,
   type EntryGrantView,
+  type EntryView,
   type GainedLanguage,
+  type Impact,
   type ResultRef,
   type ImpactItem,
   type OpenDecision,
@@ -90,6 +92,18 @@ const ROOT_TABLE_RULE: Record<string, string> = {
   'step:professions-languages':
     'You start with two professions. Choose each one, roll for it, or trade it for a language. The rest comes from your ancestry and your story.',
 }
+
+type TableSlot = Extract<SlotView, { kind: 'table' }>
+
+/** A tabela ligada a uma entrada pela concessão `table` (FEAT-032 §3.2), com a chave da vaga que ela abre. */
+export const linkOf = (entry: EntryView | undefined) => {
+  const grant = entry?.grants.find((candidate) => candidate.kind === 'table')
+  return grant?.kind === 'table' ? grant : undefined
+}
+
+/** A entrada vigente de uma vaga `table`; a aberta, a escrita e a trocada não têm. */
+export const entryOf = ({ table, result }: TableSlot): EntryView | undefined =>
+  result && 'entry' in result ? table.entries.find((entry) => entry.key === result.entry) : undefined
 
 /** Pendências de uma etapa, pela regra do motor: a vaga opcional e a sem opção nunca são pendência (FEAT-008 D2; FEAT-032 D6). */
 export const pendingIn = (step: Pick<StepView, 'id'>, slots: SlotView[]) =>
@@ -192,6 +206,8 @@ export const WRITE_TEXT = {
 export const ROLL_ALL_TEXT = {
   label: 'Roll all undecided',
   none: 'Every table in this step has a result.',
+  /** Na etapa das vagas de profissão (ui-design da FEAT-032, step-roll-all): uma vaga trocada não tem resultado. */
+  noneOfProfessions: 'Nothing left to roll in this step.',
 } as const
 
 /** "Roll all undecided · {n}"; sem nada a rolar, sem a quantidade. */
@@ -199,11 +215,12 @@ export const rollAllLabel = (count: number) => (count > 0 ? `${ROLL_ALL_TEXT.lab
 
 /**
  * O anúncio da aplicação direta: "Rolled {n} tables. {Tabela}: {valor}. …", na ordem das vagas; com pendências da etapa
- * depois da aplicação, "Still open in this step: {títulos}." no fim (ui-design da FEAT-012, roll-all-grant).
+ * depois da aplicação, "Still open in this step: {títulos}." no fim (ui-design da FEAT-012, roll-all-grant). Na etapa das
+ * vagas de profissão, conta profissões (ui-design da FEAT-032, step-roll-all).
  */
-export const rollAllAnnouncement = (lines: { title: string; value: string }[], open: string[] = []) =>
+export const rollAllAnnouncement = (lines: { title: string; value: string }[], open: string[] = [], noun: 'table' | 'profession' = 'table') =>
   [
-    `Rolled ${lines.length} ${lines.length === 1 ? 'table' : 'tables'}.`,
+    `Rolled ${lines.length} ${lines.length === 1 ? noun : `${noun}s`}.`,
     ...lines.map(({ title, value }) => `${title}: ${value}.`),
     ...(open.length > 0 ? [`Still open in this step: ${open.join(', ')}.`] : []),
   ].join(' ')
@@ -272,7 +289,43 @@ export const PROFESSION_TEXT = {
   approval: 'Renamed with GM approval',
   approvalHelp: 'Check this if it replaces the name in the book.',
   printed: 'The name that comes with this entry. You can use your own instead.',
+  tradeFor: 'Trade this profession for:',
+  tradeNote: 'Neither one lets you write it.',
+  traded: 'Traded for a language',
 } as const
+
+/** Uma troca pelo que ela dá (slot-trade; Textos): a opção, o valor em títulos e linhas, e o motivo de não ter opção. */
+const TRADE_TEXT = {
+  speak: { option: 'Speak a new language', value: 'a language to speak', unavailable: 'You already speak every language listed here.' },
+  read: { option: 'Read one you speak', value: 'a language to read', unavailable: 'You can already read every language you speak.' },
+} as const
+export const tradeText = (abilities: Ability[]) => TRADE_TEXT[abilities.includes('speak') ? 'speak' : 'read']
+
+/** A troca vigente de uma vaga: a opção dela na tabela. */
+export const tradeIn = (table: TableView, id: string) => table.trade?.find((option) => option.id === id)
+
+/** O valor de uma troca numa linha ou num título: "a language to speak". */
+const tradeValue = (table: TableView, id: string) => {
+  const option = tradeIn(table, id)
+  return option ? tradeText(option.abilities).value : 'a language'
+}
+
+/** Vaga de idioma por habilidade (ui-design da FEAT-032, trade-language a reading-kept). */
+export const LANGUAGE_TEXT = {
+  notSpoken: "you don't speak it",
+  optional: "Optional. Only some specialties of this entry give you this. Check yours in the book, and leave this empty if it doesn't.",
+  undo: 'Undo choice',
+} as const
+
+/** O motivo da vaga sem nenhuma opção (read-write-unavailable). A de falar, só com pacote fictício, usa o da troca. */
+export function languageUnavailable(abilities: Ability[] | undefined): string {
+  if (!abilities || abilities.includes('speak')) return TRADE_TEXT.speak.unavailable
+  const what = abilities.includes('write') ? 'read and write' : 'read'
+  return `You can already ${what} every language you speak, so there's nothing to choose here.`
+}
+
+/** O rodapé da leitura escolhida de um idioma que já não se fala (reading-kept). */
+export const readingKept = (language: string) => `You no longer speak ${language}, but this choice still counts.`
 
 /** O rótulo da grade das entradas do tipo aberto: "Choose a result from Criminal Professions." (slot-choose). */
 export const chooseFrom = (table: string) => `Choose a result from ${table}.`
@@ -288,14 +341,25 @@ export const professionNameHelp = (from: ResultRef | undefined, printed: string 
 
 /**
  * Chip de uma concessão da entrada (grant-chips): o idioma pela vaga filha, na visão dada ("Language +1 (choose)",
- * "Language +1 (Elvish)"; num idioma de nome digitado, o nome do idioma), e a profissão pelo nome.
+ * "Language +1 (Elvish)"; num idioma de nome digitado, o nome do idioma, nunca o digitado), e a profissão pelo nome. A
+ * leitura e a escrita dizem o que dão ("Read and write (choose)"; ui-design da FEAT-032, Resultado da vaga). A ligação a
+ * outra tabela não tem chip: a tabela ligada é o nome da entrada.
  */
-export function grantText(grant: EntryGrantView, slots: SlotView[]): string {
+export function grantText(grant: Exclude<EntryGrantView, { kind: 'table' }>, slots: SlotView[], nameOf: (id: string) => string): string {
   if (grant.kind === 'profession') return `Profession +1 (${grant.name})`
-  const slot = slots.find((candidate) => candidate.key === grant.slot)
-  const chosen = slot?.kind === 'choose-entity' && slot.decided ? slot.options.find((option) => option.id === slot.value) : undefined
-  return `Language +1 (${chosen?.name ?? 'choose'})`
+  const found = slots.find((candidate) => candidate.key === grant.slot)
+  const slot = found?.kind === 'choose-entity' ? found : undefined
+  const chosen = slot?.decided ? nameOf(String(slot.value)) : undefined
+  if (grant.abilities.includes('speak')) return `Language +1 (${chosen ?? 'choose'})`
+  const open = slot?.unavailable ? 'nothing to choose' : grant.optional ? 'optional' : 'choose'
+  return `${abilitiesText(grant.abilities)} (${chosen ?? open})`
 }
+
+/** Os chips de uma entrada: os efeitos e, depois deles, as concessões (ui-design da FEAT-012, grant-chips). */
+export const entryChips = (entry: EntryView, slots: SlotView[], nameOf: (id: string) => string): string[] => [
+  ...entry.effects.map((effect) => effectText(effect)),
+  ...entry.grants.flatMap((grant) => (grant.kind === 'table' ? [] : [grantText(grant, slots, nameOf)])),
+]
 
 // ui-design da FEAT-012, Textos (SCR-WEB-010): Professions & languages.
 
@@ -306,6 +370,8 @@ export const FIELD_TEXT = {
   noLanguages: 'None yet. Your ancestry gives you your first languages.',
   // Texto provisório: sai na FEAT-032, com as vagas de profissão.
   professionsLater: "Rolling or choosing your two starting professions isn't available yet.",
+  /** Com um nome obrigatório em aberto na etapa (ui-design da FEAT-032, step-lists). */
+  nameFirst: 'A profession shows up here once you name it.',
 } as const
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -318,9 +384,12 @@ export function abilitiesText(abilities: Ability[]): string {
   return `${[capitalized(first), ...rest.slice(0, -1)].join(', ')} and ${rest[rest.length - 1]}`
 }
 
-/** A origem de um idioma ganho: a ancestralidade pelo nome; o resultado pela tabela e a faixa; várias, cada uma com o que dá. */
+/**
+ * A origem de um idioma ganho: a ancestralidade pelo nome; o resultado pela tabela e a faixa; a troca pela vaga ("Trade of
+ * Profession 1"); várias, cada uma com o que dá.
+ */
 export function languageOrigin(language: GainedLanguage): string {
-  const name = ({ origin }: GainedLanguage['origins'][number]) => (origin.kind === 'ancestry' ? origin.name : origin.kind === 'trade' ? origin.label : resultOrigin(origin))
+  const name = ({ origin }: GainedLanguage['origins'][number]) => (origin.kind === 'ancestry' ? origin.name : origin.kind === 'trade' ? `Trade of ${origin.label}` : resultOrigin(origin))
   if (language.origins.length === 1) return name(language.origins[0])
   return language.origins.map((origin) => `${name(origin)} (${origin.abilities.join(', ')})`).join(', ')
 }
@@ -336,9 +405,9 @@ export function pendingLanguageText(decision: Pick<OpenDecision, 'kind' | 'from'
 /** O contador de idiomas pendentes de outra etapa: "1 language still open in Story". */
 export const languagesStillOpen = (count: number, step: string) => `${count} ${count === 1 ? 'language' : 'languages'} still open in ${step}`
 
-/** As pendências de idioma de outra etapa (FR-STEP-021): a vaga de idioma e a do nome, na ordem de `openDecisions`. */
+/** As pendências de idioma de outra etapa (FR-STEP-021): a vaga de idioma e a do nome dele, na ordem de `openDecisions`. */
 export const languagesElsewhere = (view: Pick<CharacterView, 'openDecisions'>, step: Pick<StepView, 'id'>) =>
-  view.openDecisions.filter((decision) => (decision.of === 'language' || decision.kind === 'name') && decision.stepId !== step.id)
+  view.openDecisions.filter((decision) => decision.of === 'language' && decision.stepId !== step.id)
 
 /**
  * Os contadores do cabeçalho para os idiomas pendentes de outra etapa, um por etapa de origem, na ordem das etapas
@@ -393,6 +462,10 @@ export function decisionTitle(
   }
 }
 
+/** O título no anúncio do Roll all: com a vaga entre parênteses no idioma que tem `label` (open-decision-labels-professions). */
+export const announcedTitle = (decision: OpenDecision, nameOf: (id: string) => string) =>
+  `${decisionTitle(decision, nameOf)}${decision.of === 'language' && decision.label !== undefined ? ` (${decision.label})` : ''}`
+
 /**
  * Onde a pendência se resolve: "{Step}" ou "{Step} · {origem}". Com `from` (as vagas concedidas por um resultado), a
  * origem é ele, no lugar do `source`: "Story · Dwarf Background 13" (ui-design da FEAT-012, open-decision-labels).
@@ -433,6 +506,9 @@ export const IMPACT_TEXT = {
   written: 'Written',
   d40: 'Set-aside decisions stay with this character, off the sheet, and come back on their own if what they depend on returns.',
   rerollNote: "Whichever result you don't use goes to the log as undone. It isn't set aside.",
+  // ui-design da FEAT-032, by-profession-reroll: o mesmo tipo, com as duas tabelas roladas de novo.
+  sameTypeNote:
+    "The d6 landed on the same type, so the d20 was rolled again. Whichever results you don't use go to the log as undone: they aren't set aside and won't come back.",
 } as const
 
 export const staysLabel = (count: number) => `Stays as it is · ${count}`
@@ -502,6 +578,77 @@ export function impactWording(
   return { title: changeTitle(subject, current, next), ...CHOICE_ACTIONS }
 }
 
+/** Um lado do diálogo de uma vaga de profissão: a raiz e a tabela da entrada dela. */
+export interface ProfessionSide {
+  root?: TableSlot
+  entry?: TableSlot
+}
+
+/**
+ * Current e New de uma vaga `table` com `label` (ui-design da FEAT-032, SCR-WEB-007), a partir da vaga `key`, a raiz ou a
+ * filha. Cada uma sai, nesta ordem, de `impact.change`, de `impact.replaced` ou da visão da coluna. `undefined` nas outras
+ * vagas, que seguem as variantes da FEAT-009 à FEAT-012.
+ */
+export function professionSides(impact: Impact, key: string | undefined): { label: string; from: ProfessionSide; to: ProfessionSide } | undefined {
+  const slotAt = (at: string, which: 'from' | 'to'): SlotView | undefined => {
+    if (impact.change?.key === at) return impact.change[which]
+    const replaced = impact.replaced?.find((item) => item.key === at)
+    return replaced ? replaced[which] : impact[which === 'from' ? 'before' : 'after'].slots.find((slot) => slot.key === at)
+  }
+  const tableAt = (at: string, which: 'from' | 'to') => {
+    const slot = slotAt(at, which)
+    return slot?.kind === 'table' ? slot : undefined
+  }
+  const changed = key === undefined ? undefined : (tableAt(key, 'from') ?? tableAt(key, 'to'))
+  if (key === undefined || changed?.label === undefined) return undefined
+  const side = (which: 'from' | 'to'): ProfessionSide => {
+    const root = tableAt(key.split('=')[0], which)
+    const link = root && linkOf(entryOf(root))
+    return { root, entry: link && tableAt(link.slot, which) }
+  }
+  return { label: changed.label, from: side('from'), to: side('to') }
+}
+
+const isTraded = ({ root }: ProfessionSide) => root?.result?.mode === 'traded'
+/** O objeto da vaga nas ações e nas notas: "profession" ou "trade" (Decisões entre telas). */
+const professionNoun = (side: ProfessionSide) => (isTraded(side) ? 'trade' : 'profession')
+
+/** O valor de uma vaga raiz em título e anúncio: "{Tabela} {faixa}", ou "a language to speak"; aberta, `null`. */
+export function professionValue({ root, entry }: ProfessionSide): string | null {
+  if (!root?.result) return null
+  if (root.result.mode === 'traded') return tradeValue(root.table, root.result.trade)
+  const type = entryOf(root)
+  if (!type) return null
+  const name = linkOf(type)?.table.name
+  if (name === undefined) return rangeText(type.key)
+  const chosen = entry && entryOf(entry)
+  return chosen ? `${name} ${rangeText(chosen.key)}` : name
+}
+
+/**
+ * Título e ações do diálogo de uma vaga de profissão (ui-design da FEAT-032, Textos, Diálogo), sempre pela vaga raiz, também
+ * quando a mudança é da filha. `wasOpen`: a vaga da mudança estava sem decisão.
+ */
+export function professionWording(kind: 'decide' | 'roll', wasOpen: boolean, sides: { label: string; from: ProfessionSide; to: ProfessionSide }): ImpactWording {
+  const { label, from, to } = sides
+  const actions = { keep: `Keep current ${professionNoun(from)}`, apply: `Apply new ${professionNoun(to)}` }
+  if (kind === 'roll') return { title: `Use ${wasOpen ? 'this' : 'the new'} roll for ${label}?`, ...actions }
+  const next = professionValue(to)
+  if (isTraded(to) && !isTraded(from)) return { title: `Trade ${label} for ${next}?`, ...actions }
+  return { title: changeTitle(label, wasOpen ? null : professionValue(from), next), ...actions }
+}
+
+/** A nota de uma rerrolagem de profissão, pelo que o d6 indicou (by-profession-reroll). */
+export function professionRerollNote(impact: Impact, { from, to }: { from: ProfessionSide; to: ProfessionSide }): string {
+  if (impact.change?.key !== to.root?.key) return IMPACT_TEXT.rerollNote
+  if (impact.replaced) return IMPACT_TEXT.sameTypeNote
+  const noun = isTraded(from) ? 'trade' : 'type'
+  if (to.entry && impact.restored.some((item) => item.key === to.entry?.key)) {
+    return `The d6 landed on a type you had before, so its profession comes back and the d20 wasn't rolled. Whichever you don't use, the new d6 result or the ${noun} you have now, goes to the log as undone.`
+  }
+  return `Rolls you don't use go to the log as undone, not set aside. If you apply them, the ${noun} they replace goes there instead.`
+}
+
 /** O diálogo `roll-all` (ui-design da FEAT-010, by-roll-all): com uma tabela, o da rolagem numa vaga aberta. */
 export function rollAllWording(count: number, subject: string): ImpactWording {
   if (count === 1) return { title: `Use this roll for ${subject}?`, ...RESULT_ACTIONS }
@@ -534,21 +681,27 @@ export interface LineParts {
   text?: string
 }
 
-/** O valor de um resultado de tabela na linha: a faixa e, com entidade, o nome ("7–8 Orcs", "8–12"). */
+/**
+ * O valor de um resultado de tabela na linha: a faixa e o nome da entidade, da tabela ligada ou do pacote, se há ("7–8 Orcs",
+ * "5 Religious Professions", "3 Artisan", "8–12").
+ */
 function entryValue(table: TableView, key: string): string {
-  const entity = table.entries.find((entry) => entry.key === key)?.entity
-  return entity ? `${rangeText(key)} ${entity.name}` : rangeText(key)
+  const entry = table.entries.find((candidate) => candidate.key === key)
+  return [rangeText(key), entry?.entity?.name ?? linkOf(entry)?.table.name ?? entry?.name].filter(Boolean).join(' ')
 }
+
+/** A marca do mestre na linha de um nome de profissão (ui-design da FEAT-032, profession-lines), no lugar do modo. */
+const approvedMode = (approved: true | undefined) => approved && { mode: 'renamed with GM approval' }
 
 /**
  * A linha de uma vaga `table` decidida, pelo resultado na visão (colunas e anúncio do Roll all, FEAT-010). O título é o
- * rótulo de pendência da tabela, o nome dela (`decisionTitle`).
+ * rótulo de pendência dela (`decisionTitle`): o nome da tabela, ou o da vaga raiz de profissão. A troca não tem modo.
  */
-export function resultParts(slot: Extract<SlotView, { kind: 'table' }>): LineParts {
-  const title = slot.table.name
+export function resultParts(slot: TableSlot): LineParts {
+  const title = decisionTitle(toOpenDecision(slot), (id) => id)
   const { result } = slot
-  // A troca (FEAT-032) ganha o texto dela na T8; nenhuma vaga do conteúdo a tem até a T9.
-  if (!result || result.mode === 'traded') return { title, value: '' }
+  if (!result) return { title, value: '' }
+  if (result.mode === 'traded') return { title, value: tradeValue(slot.table, result.trade) }
   if (result.mode === 'written') return { title, value: '', mode: 'written', text: result.text }
   return { title, value: entryValue(slot.table, result.entry), mode: result.mode }
 }
@@ -559,9 +712,11 @@ export function partsOf(slot: SlotView, decision: Decision, nameOf: (id: string)
   switch (slot.kind) {
     case 'table': {
       if (decision.mode === 'written') return { title, value: '', mode: decision.mode, text: decision.text }
+      if (decision.mode === 'chosen' && typeof decision.value === 'object') {
+        return { title, value: 'trade' in decision.value ? tradeValue(slot.table, decision.value.trade) : '' }
+      }
       const key = decision.mode === 'chosen' ? String(decision.value) : 'entry' in decision ? (decision.entry ?? '') : ''
-      const entity = slot.table.entries.find((entry) => entry.key === key)?.entity
-      return { title, value: entity ? `${rangeText(key)} ${entity.name}` : rangeText(key), mode: decision.mode }
+      return { title, value: entryValue(slot.table, key), mode: decision.mode }
     }
     case 'roll-effect':
       return { title, value: decision.mode === 'chosen' ? String(decision.value) : 'total' in decision ? String(decision.total) : '', mode: decision.mode }
@@ -569,16 +724,39 @@ export function partsOf(slot: SlotView, decision: Decision, nameOf: (id: string)
       const { increase, decrease } = (decision as Extract<Decision, { mode: 'chosen' }>).value as { increase: string; decrease: string }
       return { title, value: shiftText(nameOf(increase), nameOf(decrease)) }
     }
-    case 'choose-entity':
-      return { title, value: nameOf(String((decision as Extract<Decision, { mode: 'chosen' }>).value)) }
-    // O nome digitado de um idioma (ui-design da FEAT-012, language-lines): a forma da written-line, sem modo.
+    case 'choose-entity': {
+      const { value } = decision as Extract<Decision, { mode: 'chosen' }>
+      // A leitura de um idioma de nome digitado: a written-line com o nome e o idioma (FEAT-032, profession-lines).
+      if (typeof value === 'object' && 'language' in value) return { title, value: '', text: `${value.name} · ${nameOf(value.language)}` }
+      return { title, value: nameOf(String(value)) }
+    }
+    // O nome digitado (ui-design da FEAT-012, language-lines): a forma da written-line, sem modo; no de profissão, com a
+    // marca do mestre (FEAT-032).
     case 'name':
-      return { title, value: '', text: decision.mode === 'written' ? decision.text : '' }
+      return decision.mode === 'written' ? { title, value: '', text: decision.text, ...approvedMode(decision.approved) } : { title, value: '', text: '' }
     default: {
       const value = (decision as Extract<Decision, { mode: 'chosen' }>).value
       return { title, value: typeof value === 'number' ? formatValue(value) : String(value) }
     }
   }
+}
+
+/** O idioma decidido nestas etapas, pelo log, que não diz se era falar ou ler (ui-design da FEAT-032, Vindas do log). */
+const LOGGED_LANGUAGE_TITLE: Record<string, string> = { 'step:professions-languages': 'Language' }
+
+/** O título de uma decisão pela entrada de log dela. */
+function loggedTitle({ slotKind, origin, subject, step }: DecisionEntry): string {
+  // ui-design da FEAT-012, language-lines: a escolha de idioma concedida por uma tabela é "Extra language"; o nome,
+  // "{Idioma} name", sem modo. A ancestralidade continua com o título da etapa.
+  if (slotKind === 'choose-entity' && origin?.id.startsWith('table:')) {
+    return LOGGED_LANGUAGE_TITLE[step.id] ?? decisionTitle({ kind: 'choose-entity', of: 'language' }, (id) => id)
+  }
+  if (slotKind === 'name') {
+    // O `subject` de um nome de profissão é a tabela dele (FEAT-032 §3.3); o de um idioma, o idioma.
+    const of = subject?.id.startsWith('table:') ? 'profession' : 'language'
+    return decisionTitle({ kind: 'name', of, ...(subject && { entity: subject }) }, (id) => id)
+  }
+  return subject?.name ?? step.name
 }
 
 /**
@@ -588,18 +766,12 @@ export function partsOf(slot: SlotView, decision: Decision, nameOf: (id: string)
 export function partsOfLogged(log: LogEntry[], logged: number | undefined): LineParts | undefined {
   const entry = log.find((candidate): candidate is DecisionEntry => candidate.kind === 'decision' && candidate.id === logged)
   if (!entry) return undefined
-  // ui-design da FEAT-012, language-lines: a escolha de idioma concedida por uma tabela é "Extra language"; o nome,
-  // "{Idioma} name", sem modo. A ancestralidade continua com o título da etapa.
-  const title =
-    entry.slotKind === 'choose-entity' && entry.origin?.id.startsWith('table:')
-      ? decisionTitle({ kind: 'choose-entity', of: 'language' }, (id) => id)
-      : entry.slotKind === 'name'
-        ? decisionTitle({ kind: 'name', ...(entry.subject && { entity: entry.subject }) }, (id) => id)
-        : (entry.subject?.name ?? entry.step.name)
+  const title = loggedTitle(entry)
   const { result } = entry
-  if ('text' in result && entry.slotKind === 'name') return { title, value: '', text: result.text }
+  if ('text' in result && entry.slotKind === 'name') return { title, value: '', text: result.text, ...approvedMode(result.approved) }
   // A escrita (ui-design da FEAT-010, written-line): o texto da entrada, inteiro, com o modo `written` dela.
   if ('text' in result) return { title, value: '', mode: entry.mode, text: result.text }
+  if ('trade' in result) return { title, value: 'traded for a language' }
   const value =
     'entry' in result
       ? [rangeText(result.entry), result.entity?.name].filter(Boolean).join(' ')
@@ -607,10 +779,7 @@ export function partsOfLogged(log: LogEntry[], logged: number | undefined): Line
         ? shiftText(result.shift.increase.name, result.shift.decrease.name)
         : 'value' in result
           ? formatValue(result.value)
-          : 'entity' in result
-            ? result.entity.name
-            : // A troca (FEAT-032): o texto dela entra com a tela, na T8; nenhuma vaga do conteúdo a grava até a T9.
-              ''
+          : result.entity.name
   const isResult = entry.slotKind === 'table' || entry.slotKind === 'roll-effect'
   return { title, value, ...(isResult && { mode: entry.mode }) }
 }
